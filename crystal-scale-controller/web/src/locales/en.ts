@@ -6,6 +6,21 @@ export const en = {
     logout: 'Sign out',
     back: 'Back',
   },
+  nav: {
+    manage: 'Manage',
+    allNetworks: 'All networks',
+    networks: 'Networks',
+    users: 'Users',
+  },
+  joined: {
+    title: 'Networks',
+    search: 'Search networks',
+    invitePlaceholder: 'Invite code',
+    join: 'Join',
+    joinFailed: 'Could not join.',
+    empty: 'You have not joined any network yet.',
+    noMatch: 'No matching network.',
+  },
   init: {
     title: 'Set up',
     description: 'Create the first administrator account.',
@@ -48,6 +63,19 @@ export const en = {
       ip: 'Address',
       device: 'Device',
       platform: 'Platform',
+    },
+  },
+  users: {
+    title: 'Users',
+    username: 'Username',
+    password: 'Password',
+    create: 'Add user',
+    empty: 'No users yet.',
+    noNetworks: '—',
+    createFailed: 'Could not add the user.',
+    columns: {
+      username: 'Username',
+      networks: 'Joined networks',
     },
   },
 };

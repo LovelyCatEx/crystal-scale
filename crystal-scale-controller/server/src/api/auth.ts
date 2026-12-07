@@ -2,30 +2,20 @@ import { eq } from 'drizzle-orm';
 import { Elysia, t } from 'elysia';
 
 import { newId } from '@/alloc/allocator';
-import {
-  clearedCookie,
-  createSession,
-  currentAccount,
-  destroySession,
-  readToken,
-  sessionCookie,
-} from '@/auth/session';
+import { authCheck, authDerive } from '@/auth/guard';
+import { signToken } from '@/auth/jwt';
 import type { Db } from '@/db/database';
 import { accounts } from '@/db/schema';
 
 type Deps = { db: Db };
-
-function isSecure(request: Request): boolean {
-  return new URL(request.url).protocol === 'https:';
-}
 
 function accountCount(db: Db): number {
   return db.select({ id: accounts.id }).from(accounts).all().length;
 }
 
 /**
- * 初始化、登录与登出。首次进入时前端据 `state.initialized` 决定是否走引导。
- * 初始化只在没有任何账号时可用;不做角色,登录即拥有全部管理权限。
+ * 初始化、登录与当前身份。会话不落在服务端:登录返回 JWT,由前端持有并放入
+ * `Authorization: Bearer`,服务端只验签。
  */
 export function authApi({ db }: Deps) {
   const credentials = t.Object({
@@ -33,14 +23,21 @@ export function authApi({ db }: Deps) {
     password: t.String({ minLength: 1 }),
   });
 
+  // 需要认证的路由单独一个实例,免守卫外溢到上面的公开接口
+  const me = new Elysia()
+    .derive(authDerive(db))
+    .onBeforeHandle(authCheck)
+    .get('/api/auth/me', ({ authenticatedUser }) =>
+      authenticatedUser === null
+        ? { message: 'unauthorized' }
+        : { id: authenticatedUser.id, username: authenticatedUser.username },
+    );
+
   return new Elysia()
-    .get('/api/auth/state', ({ request }) => ({
-      initialized: accountCount(db) > 0,
-      authenticated: currentAccount(db, request) !== null,
-    }))
+    .get('/api/auth/state', () => ({ initialized: accountCount(db) > 0 }))
     .post(
       '/api/auth/init',
-      async ({ body, request, set }) => {
+      async ({ body, set }) => {
         if (accountCount(db) > 0) {
           set.status = 409;
 
@@ -58,18 +55,15 @@ export function authApi({ db }: Deps) {
           })
           .run();
 
-        const { token, maxAge } = createSession(db, id);
-
-        set.headers['set-cookie'] = sessionCookie(token, maxAge, isSecure(request));
         set.status = 201;
 
-        return { username: body.username };
+        return { token: await signToken({ accountId: id, username: body.username }) };
       },
       { body: credentials },
     )
     .post(
       '/api/auth/login',
-      async ({ body, request, set }) => {
+      async ({ body, set }) => {
         const account = db
           .select()
           .from(accounts)
@@ -85,19 +79,9 @@ export function authApi({ db }: Deps) {
           return { message: 'invalid credentials' };
         }
 
-        const { token, maxAge } = createSession(db, account.id);
-
-        set.headers['set-cookie'] = sessionCookie(token, maxAge, isSecure(request));
-
-        return { username: account.username };
+        return { token: await signToken({ accountId: account.id, username: account.username }) };
       },
       { body: credentials },
     )
-    .post('/api/auth/logout', ({ request }) => {
-      const token = readToken(request);
-
-      if (token !== null) destroySession(db, token);
-
-      return new Response(null, { status: 204, headers: { 'set-cookie': clearedCookie() } });
-    });
+    .use(me);
 }

@@ -1,10 +1,10 @@
-import { count, eq } from 'drizzle-orm';
+import { and, count, eq } from 'drizzle-orm';
 import { Elysia, t } from 'elysia';
 
 import { hubAddress, inviteCode, newId, nextCidr, nextPort } from '@/alloc/allocator';
-import { requireAdmin } from '@/auth/guard';
+import { authCheck, authDerive } from '@/auth/guard';
 import type { Db } from '@/db/database';
-import { members, networks } from '@/db/schema';
+import { members, networks, userNetworks } from '@/db/schema';
 import type { Runner, SpawnDaemon } from '@/wg/exec';
 import { createKeyPair, createWg } from '@/wg/manager';
 
@@ -26,7 +26,8 @@ export function networksApi({ db, run, daemon, platform }: Deps) {
   const wg = createWg(run, daemon, platform);
 
   return new Elysia()
-    .onBeforeHandle(requireAdmin(db))
+    .derive(authDerive(db))
+    .onBeforeHandle(authCheck)
     .get('/api/networks', () => {
       const rows = db
         .select(publicColumns)
@@ -44,6 +45,79 @@ export function networksApi({ db, run, daemon, platform }: Deps) {
 
       return rows.map((row) => ({ ...row, memberCount: totals.get(row.id) ?? 0 }));
     })
+    .get('/api/networks/joined', ({ authenticatedUser }) => {
+      if (authenticatedUser === null) return [];
+
+      const rows = db
+        .select({ ...publicColumns, joinedAt: userNetworks.createdAt })
+        .from(userNetworks)
+        .innerJoin(networks, eq(networks.id, userNetworks.networkId))
+        .where(eq(userNetworks.userId, authenticatedUser.id))
+        .orderBy(userNetworks.createdAt)
+        .all();
+      const totals = new Map(
+        db
+          .select({ networkId: members.networkId, total: count() })
+          .from(members)
+          .groupBy(members.networkId)
+          .all()
+          .map((row) => [row.networkId, row.total]),
+      );
+
+      return rows.map((row) => ({ ...row, memberCount: totals.get(row.id) ?? 0 }));
+    })
+    .post(
+      '/api/networks/join',
+      ({ body, authenticatedUser, set }) => {
+        if (authenticatedUser === null) {
+          set.status = 401;
+
+          return { message: 'unauthorized' };
+        }
+
+        const network = db
+          .select()
+          .from(networks)
+          .where(eq(networks.invite, body.invite))
+          .get();
+
+        if (network === undefined) {
+          set.status = 404;
+
+          return { message: 'invite not found' };
+        }
+
+        const existing = db
+          .select({ userId: userNetworks.userId })
+          .from(userNetworks)
+          .where(
+            and(
+              eq(userNetworks.userId, authenticatedUser.id),
+              eq(userNetworks.networkId, network.id),
+            ),
+          )
+          .get();
+
+        if (existing === undefined) {
+          db.insert(userNetworks)
+            .values({
+              userId: authenticatedUser.id,
+              networkId: network.id,
+              createdAt: Date.now(),
+            })
+            .run();
+          set.status = 201;
+        }
+
+        return {
+          id: network.id,
+          name: network.name,
+          cidr: network.cidr,
+          port: network.port,
+        };
+      },
+      { body: t.Object({ invite: t.String({ minLength: 1 }) }) },
+    )
     .post(
       '/api/networks',
       async ({ body, set }) => {

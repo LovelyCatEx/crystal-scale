@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 
+import { reasonOf } from '@/api/client';
 import {
   type MemberSummary,
   type NetworkSummary,
@@ -12,10 +13,6 @@ import {
   resetInvite,
 } from '@/api/networks';
 import { Button } from '@/components/ui/button';
-
-function reason(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 export function NetworkDetailPage() {
   const { t } = useTranslation();
@@ -33,7 +30,7 @@ export function NetworkDetailPage() {
   }, [id]);
 
   useEffect(() => {
-    void load().catch((cause: unknown) => setError(reason(cause)));
+    void load().catch((cause: unknown) => setError(reasonOf(cause)));
   }, [load]);
 
   async function reset() {
@@ -44,7 +41,7 @@ export function NetworkDetailPage() {
 
       setNetwork((current) => (current === null ? current : { ...current, invite }));
     } catch (cause) {
-      setError(reason(cause));
+      setError(reasonOf(cause));
     }
   }
 
@@ -55,7 +52,7 @@ export function NetworkDetailPage() {
       await removeMember(memberId);
       await load();
     } catch (cause) {
-      setError(reason(cause));
+      setError(reasonOf(cause));
     }
   }
 
@@ -68,12 +65,12 @@ export function NetworkDetailPage() {
       await deleteNetwork(id);
       navigate('/', { replace: true });
     } catch (cause) {
-      setError(reason(cause));
+      setError(reasonOf(cause));
     }
   }
 
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-4xl flex-col gap-6 p-8">
+    <div className="flex flex-col gap-6">
       <div className="flex items-center justify-between">
         <Link className="text-sm text-muted-foreground underline-offset-4 hover:underline" to="/">
           {t('common.back')}
@@ -135,6 +132,6 @@ export function NetworkDetailPage() {
           </table>
         )}
       </section>
-    </main>
+    </div>
   );
 }

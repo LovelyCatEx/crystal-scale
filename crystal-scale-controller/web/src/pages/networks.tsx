@@ -2,16 +2,12 @@ import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 
-import { logoutAccount } from '@/auth';
+import { reasonOf } from '@/api/client';
 import { type NetworkSummary, createNetwork, fetchNetworks } from '@/api/networks';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
-function reason(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-export function NetworksPage({ onDone }: { onDone: () => Promise<void> }) {
+export function NetworksPage() {
   const { t } = useTranslation();
   const [networks, setNetworks] = useState<NetworkSummary[] | null>(null);
   const [name, setName] = useState('');
@@ -23,7 +19,7 @@ export function NetworksPage({ onDone }: { onDone: () => Promise<void> }) {
   }, []);
 
   useEffect(() => {
-    void load().catch((cause: unknown) => setError(reason(cause)));
+    void load().catch((cause: unknown) => setError(reasonOf(cause)));
   }, [load]);
 
   async function create(event: FormEvent) {
@@ -36,25 +32,15 @@ export function NetworksPage({ onDone }: { onDone: () => Promise<void> }) {
       setName('');
       await load();
     } catch (cause) {
-      setError(`${t('networks.createFailed')} ${reason(cause)}`);
+      setError(`${t('networks.createFailed')} ${reasonOf(cause)}`);
     } finally {
       setBusy(false);
     }
   }
 
-  async function logout() {
-    await logoutAccount();
-    await onDone();
-  }
-
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-4xl flex-col gap-8 p-8">
-      <header className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold">{t('networks.title')}</h1>
-        <Button variant="outline" onClick={logout}>
-          {t('common.logout')}
-        </Button>
-      </header>
+    <div className="flex flex-col gap-8">
+      <h1 className="text-2xl font-semibold">{t('networks.title')}</h1>
 
       <form onSubmit={create} className="flex items-end gap-2">
         <Input
@@ -86,7 +72,10 @@ export function NetworksPage({ onDone }: { onDone: () => Promise<void> }) {
             {networks.map((network) => (
               <tr key={network.id} className="border-b">
                 <td className="py-2">
-                  <Link className="underline-offset-4 hover:underline" to={`/networks/${network.id}`}>
+                  <Link
+                    className="underline-offset-4 hover:underline"
+                    to={`/networks/${network.id}`}
+                  >
                     {network.name}
                   </Link>
                 </td>
@@ -99,6 +88,6 @@ export function NetworksPage({ onDone }: { onDone: () => Promise<void> }) {
           </tbody>
         </table>
       )}
-    </main>
+    </div>
   );
 }

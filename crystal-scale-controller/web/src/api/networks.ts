@@ -1,3 +1,5 @@
+import { authorizedFetch, readJson, sendVoid } from '@/api/client';
+
 export type NetworkSummary = {
   id: string;
   name: string;
@@ -22,56 +24,48 @@ export type MemberSummary = {
   platform: string;
 };
 
-async function read<T>(response: Response): Promise<T> {
-  if (!response.ok) {
-    const body = await response.text();
+export type JoinedNetwork = NetworkSummary & { joinedAt: number };
 
-    throw new Error(body === '' ? `HTTP ${response.status}` : body);
-  }
-
-  return (await response.json()) as T;
+export function fetchJoinedNetworks(): Promise<JoinedNetwork[]> {
+  return authorizedFetch('/api/networks/joined').then((r) => readJson<JoinedNetwork[]>(r));
 }
 
-async function send(response: Promise<Response>): Promise<void> {
-  const resolved = await response;
-
-  if (!resolved.ok) {
-    const body = await resolved.text();
-
-    throw new Error(body === '' ? `HTTP ${resolved.status}` : body);
-  }
+export function joinNetwork(
+  invite: string,
+): Promise<{ id: string; name: string; cidr: string; port: number }> {
+  return authorizedFetch('/api/networks/join', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ invite }),
+  }).then((r) => readJson<{ id: string; name: string; cidr: string; port: number }>(r));
 }
 
 export function fetchNetworks(): Promise<NetworkSummary[]> {
-  return fetch('/api/networks', { credentials: 'same-origin' }).then((r) => read<NetworkSummary[]>(r));
+  return authorizedFetch('/api/networks').then((r) => readJson<NetworkSummary[]>(r));
 }
 
 export function createNetwork(name: string): Promise<NetworkSummary> {
-  return fetch('/api/networks', {
+  return authorizedFetch('/api/networks', {
     method: 'POST',
-    credentials: 'same-origin',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ name }),
-  }).then((r) => read<NetworkSummary>(r));
+  }).then((r) => readJson<NetworkSummary>(r));
 }
 
 export function resetInvite(id: string): Promise<{ invite: string }> {
-  return fetch(`/api/networks/${id}/invite/reset`, {
-    method: 'POST',
-    credentials: 'same-origin',
-  }).then((r) => read<{ invite: string }>(r));
-}
-
-export function deleteNetwork(id: string): Promise<void> {
-  return send(fetch(`/api/networks/${id}`, { method: 'DELETE', credentials: 'same-origin' }));
-}
-
-export function fetchMembers(id: string): Promise<MemberSummary[]> {
-  return fetch(`/api/networks/${id}/members`, { credentials: 'same-origin' }).then((r) =>
-    read<MemberSummary[]>(r),
+  return authorizedFetch(`/api/networks/${id}/invite/reset`, { method: 'POST' }).then((r) =>
+    readJson<{ invite: string }>(r),
   );
 }
 
+export function deleteNetwork(id: string): Promise<void> {
+  return sendVoid(authorizedFetch(`/api/networks/${id}`, { method: 'DELETE' }));
+}
+
+export function fetchMembers(id: string): Promise<MemberSummary[]> {
+  return authorizedFetch(`/api/networks/${id}/members`).then((r) => readJson<MemberSummary[]>(r));
+}
+
 export function removeMember(id: string): Promise<void> {
-  return send(fetch(`/api/members/${id}`, { method: 'DELETE', credentials: 'same-origin' }));
+  return sendVoid(authorizedFetch(`/api/members/${id}`, { method: 'DELETE' }));
 }

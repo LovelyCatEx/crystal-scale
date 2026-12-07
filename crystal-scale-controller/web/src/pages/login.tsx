@@ -2,6 +2,7 @@ import { type FormEvent, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
+import { reasonOf } from '@/api/client';
 import { loginAccount } from '@/auth';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -17,16 +18,13 @@ export function LoginPage({ onDone }: { onDone: () => Promise<void> }) {
   async function submit(event: FormEvent) {
     event.preventDefault();
 
-    const response = await loginAccount(username, password);
-
-    if (!response.ok) {
-      setError(t('login.invalid'));
-
-      return;
+    try {
+      await loginAccount(username, password);
+      await onDone();
+      navigate('/', { replace: true });
+    } catch (cause) {
+      setError(`${t('login.invalid')} ${reasonOf(cause)}`);
     }
-
-    await onDone();
-    navigate('/', { replace: true });
   }
 
   return (

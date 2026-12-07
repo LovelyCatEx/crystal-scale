@@ -30,18 +30,18 @@ function fakeRunner() {
   return { calls, run };
 }
 
-function setup() {
+async function setup() {
   const db = createDatabase(':memory:');
   const { calls, run } = fakeRunner();
   const app: App = new Elysia().use(networksApi({ db, run, daemon: noDaemon, platform: 'linux' }));
-  const cookie = seedAdmin(db);
+  const { authorization } = await seedAdmin(db);
 
-  const call = (method: string, url: string, body?: unknown, withCookie = true) =>
+  const call = (method: string, url: string, body?: unknown, withAuthorization = true) =>
     app.handle(
       new Request(url, {
         method,
         headers: {
-          ...(withCookie ? { cookie } : {}),
+          ...(withAuthorization ? { authorization } : {}),
           ...(body === undefined ? {} : { 'content-type': 'application/json' }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -53,7 +53,7 @@ function setup() {
 
 describe('networks api', () => {
   test('未登录一律 401', async () => {
-    const { call } = setup();
+    const { call } = await setup();
 
     expect((await call('GET', 'http://localhost/api/networks', undefined, false)).status).toBe(401);
     expect(
@@ -62,7 +62,7 @@ describe('networks api', () => {
   });
 
   test('建网络:分配资源、真的去建接口、不返回私钥', async () => {
-    const { call, calls } = setup();
+    const { call, calls } = await setup();
     const response = await call('POST', 'http://localhost/api/networks', { name: '游戏专用' });
     const body = (await response.json()) as Record<string, unknown>;
     const iface = body.iface as string;
@@ -81,7 +81,7 @@ describe('networks api', () => {
   });
 
   test('第二个网络换到下一个端口和网段', async () => {
-    const { call } = setup();
+    const { call } = await setup();
 
     await call('POST', 'http://localhost/api/networks', { name: '第一' });
     const second = (await (
@@ -93,7 +93,7 @@ describe('networks api', () => {
   });
 
   test('列表按创建顺序返回,且不含私钥', async () => {
-    const { call } = setup();
+    const { call } = await setup();
 
     await call('POST', 'http://localhost/api/networks', { name: '第一' });
     await call('POST', 'http://localhost/api/networks', { name: '第二' });
@@ -116,12 +116,12 @@ describe('networks api', () => {
       throw new Error(`ip: not found (${command.join(' ')}, ${String(stdin)})`);
     };
     const app: App = new Elysia().use(networksApi({ db, run, daemon: noDaemon, platform: 'linux' }));
-    const cookie = seedAdmin(db);
+    const { authorization } = await seedAdmin(db);
 
     const response = await app.handle(
       new Request('http://localhost/api/networks', {
         method: 'POST',
-        headers: { cookie, 'content-type': 'application/json' },
+        headers: { authorization, 'content-type': 'application/json' },
         body: JSON.stringify({ name: '会失败' }),
       }),
     );
@@ -131,7 +131,7 @@ describe('networks api', () => {
   });
 
   test('重置邀请码:旧码换新,其余不变', async () => {
-    const { call } = setup();
+    const { call } = await setup();
     const created = (await (
       await call('POST', 'http://localhost/api/networks', { name: '临时' })
     ).json()) as Record<string, unknown>;
@@ -145,7 +145,7 @@ describe('networks api', () => {
   });
 
   test('删除:先拆接口再删记录,未知 id 返回 404', async () => {
-    const { call, calls } = setup();
+    const { call, calls } = await setup();
     const created = (await (
       await call('POST', 'http://localhost/api/networks', { name: '临时' })
     ).json()) as Record<string, unknown>;
@@ -193,13 +193,13 @@ describe('networks api(macOS)', () => {
     const app: App = new Elysia().use(
       networksApi({ db, run, daemon: spawn, platform: 'darwin' }),
     );
-    const cookie = seedAdmin(db);
+    const { authorization } = await seedAdmin(db);
 
     const created = (await (
       await app.handle(
         new Request('http://localhost/api/networks', {
           method: 'POST',
-          headers: { cookie, 'content-type': 'application/json' },
+          headers: { authorization, 'content-type': 'application/json' },
           body: JSON.stringify({ name: 'mac' }),
         }),
       )
@@ -222,7 +222,7 @@ describe('networks api(macOS)', () => {
     const removed = await app.handle(
       new Request(`http://localhost/api/networks/${created.id as string}`, {
         method: 'DELETE',
-        headers: { cookie },
+        headers: { authorization },
       }),
     );
 

@@ -1,4 +1,4 @@
-import { integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 export const networks = sqliteTable('networks', {
   id: text('id').primaryKey(),
@@ -30,6 +30,8 @@ export const members = sqliteTable(
     /** 表间关系由业务代码维护,不建外键 */
     networkId: text('network_id').notNull(),
     deviceId: text('device_id').notNull(),
+    /** 归属账号:注册时用账号密码鉴权后绑定 */
+    userId: text('user_id'),
     pubkey: text('pubkey').notNull(),
     ip: text('ip').notNull(),
     label: text('label'),
@@ -50,14 +52,20 @@ export const accounts = sqliteTable('accounts', {
   createdAt: integer('created_at').notNull(),
 });
 
-export const sessions = sqliteTable('sessions', {
-  tokenHash: text('token_hash').primaryKey(),
-  accountId: text('account_id').notNull(),
-  expiresAt: integer('expires_at').notNull(),
-  createdAt: integer('created_at').notNull(),
-});
-
 export type Network = typeof networks.$inferSelect;
 export type Device = typeof devices.$inferSelect;
 export type Member = typeof members.$inferSelect;
 export type Account = typeof accounts.$inferSelect;
+
+/** 用户与网络的加入关系:与设备无关,设备由 agent 另行注册。 */
+export const userNetworks = sqliteTable(
+  'user_networks',
+  {
+    userId: text('user_id').notNull(),
+    networkId: text('network_id').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.networkId] })],
+);
+
+export type UserNetwork = typeof userNetworks.$inferSelect;

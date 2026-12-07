@@ -4,6 +4,7 @@ import { agentApi } from '@/api/agent';
 import { authApi } from '@/api/auth';
 import { membersApi } from '@/api/members';
 import { networksApi } from '@/api/networks';
+import { usersApi } from '@/api/users';
 import { embeddedStatic } from '@/common/static/embedded-static';
 import { createDatabase } from '@/db/database';
 import { spawnSystemDaemon, systemRunner } from '@/wg/exec';
@@ -16,6 +17,7 @@ const deps = { db, run: systemRunner, daemon: spawnSystemDaemon };
 new Elysia()
   .get('/api/health', () => ({ ok: true }))
   .use(authApi({ db }))
+  .use(usersApi({ db }))
   .use(networksApi(deps))
   .use(membersApi(deps))
   .use(agentApi(deps))

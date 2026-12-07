@@ -2,7 +2,8 @@ import { type FormEvent, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
-import { initAccount } from '@/auth';
+import { reasonOf } from '@/api/client';
+import { initWithCredentials } from '@/auth';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -24,23 +25,15 @@ export function InitPage({ onDone }: { onDone: () => Promise<void> }) {
       return;
     }
 
-    const response = await initAccount(username, password);
-
-    // 已初始化说明别人先建过账号,直接转登录。
-    if (response.status === 409) {
-      navigate('/login', { replace: true });
-
-      return;
+    try {
+      await initWithCredentials(username, password);
+      await onDone();
+      navigate('/', { replace: true });
+    } catch (cause) {
+      // 已初始化(409)时,刷新状态会让路由把人送到登录页
+      setError(reasonOf(cause));
+      await onDone();
     }
-
-    if (!response.ok) {
-      setError(t('init.failed'));
-
-      return;
-    }
-
-    await onDone();
-    navigate('/', { replace: true });
   }
 
   return (

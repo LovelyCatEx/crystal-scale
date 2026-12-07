@@ -4,7 +4,7 @@ import { Elysia, t } from 'elysia';
 import { newId, nextMemberIp } from '@/alloc/allocator';
 import { hashToken, newToken } from '@/auth/token';
 import type { Db } from '@/db/database';
-import { type Device, devices, members, networks } from '@/db/schema';
+import { accounts, type Device, devices, members, networks, userNetworks } from '@/db/schema';
 import type { Runner, SpawnDaemon } from '@/wg/exec';
 import { createWg } from '@/wg/manager';
 
@@ -27,10 +27,34 @@ function authenticate(db: Db, request: Request): Device | null {
 export function agentApi({ db, run, daemon, platform }: Deps) {
   const wg = createWg(run, daemon, platform);
 
+  /** 设备进了这个网络,所以该账号也算加入了它。 */
+  function markJoined(userId: string, networkId: string, at: number): void {
+    db.insert(userNetworks)
+      .values({ userId, networkId, createdAt: at })
+      .onConflictDoNothing()
+      .run();
+  }
+
   return new Elysia()
     .post(
       '/api/register',
       async ({ body, set }) => {
+        const account = db
+          .select()
+          .from(accounts)
+          .where(eq(accounts.username, body.username))
+          .get();
+
+        // 注册不仅要邀请码,还要账号密码:成员据此归属到账号。
+        if (
+          account === undefined ||
+          !(await Bun.password.verify(body.password, account.passwordHash))
+        ) {
+          set.status = 401;
+
+          return { message: 'invalid credentials' };
+        }
+
         const network = db
           .select()
           .from(networks)
@@ -85,8 +109,13 @@ export function agentApi({ db, run, daemon, platform }: Deps) {
           if (existing.pubkey !== body.pubkey) {
             await wg.removePeer(network.iface, existing.pubkey);
             await wg.addPeer(network.iface, body.pubkey, existing.ip);
-            db.update(members).set({ pubkey: body.pubkey }).where(eq(members.id, existing.id)).run();
+            db.update(members)
+              .set({ pubkey: body.pubkey, userId: account.id })
+              .where(eq(members.id, existing.id))
+              .run();
           }
+
+          markJoined(account.id, network.id, now);
 
           return { deviceId, token, networkId: network.id, ip: existing.ip };
         }
@@ -107,6 +136,7 @@ export function agentApi({ db, run, daemon, platform }: Deps) {
               id: newId(),
               networkId: network.id,
               deviceId,
+              userId: account.id,
               pubkey: body.pubkey,
               ip,
               label: body.deviceName,
@@ -122,11 +152,15 @@ export function agentApi({ db, run, daemon, platform }: Deps) {
 
         set.status = 201;
 
+        markJoined(account.id, network.id, now);
+
         return { deviceId, token, networkId: network.id, ip };
       },
       {
         body: t.Object({
           invite: t.String({ minLength: 1 }),
+          username: t.String({ minLength: 1 }),
+          password: t.String({ minLength: 1 }),
           pubkey: t.String({ minLength: 1 }),
           deviceName: t.String({ minLength: 1 }),
           platform: t.String({ minLength: 1 }),

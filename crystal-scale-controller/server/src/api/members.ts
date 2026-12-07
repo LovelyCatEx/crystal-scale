@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { Elysia } from 'elysia';
 
-import { requireAdmin } from '@/auth/guard';
+import { authCheck, authDerive } from '@/auth/guard';
 import type { Db } from '@/db/database';
 import { devices, members, networks } from '@/db/schema';
 import type { Runner, SpawnDaemon } from '@/wg/exec';
@@ -13,7 +13,8 @@ export function membersApi({ db, run, daemon, platform }: Deps) {
   const wg = createWg(run, daemon, platform);
 
   return new Elysia()
-    .onBeforeHandle(requireAdmin(db))
+    .derive(authDerive(db))
+    .onBeforeHandle(authCheck)
     .get('/api/networks/:id/members', ({ params, set }) => {
       const network = db
         .select({ id: networks.id })

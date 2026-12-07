@@ -6,6 +6,21 @@ export const zh = {
     logout: '退出登录',
     back: '返回',
   },
+  nav: {
+    manage: '管理',
+    allNetworks: '全部网络',
+    networks: '网络',
+    users: '用户',
+  },
+  joined: {
+    title: '网络',
+    search: '搜索网络',
+    invitePlaceholder: '邀请码',
+    join: '加入',
+    joinFailed: '加入失败。',
+    empty: '你还没有加入任何网络。',
+    noMatch: '没有匹配的网络。',
+  },
   init: {
     title: '初始化',
     description: '创建第一个管理员账号。',
@@ -48,6 +63,19 @@ export const zh = {
       ip: '地址',
       device: '设备',
       platform: '平台',
+    },
+  },
+  users: {
+    title: '用户',
+    username: '用户名',
+    password: '密码',
+    create: '添加用户',
+    empty: '还没有用户。',
+    noNetworks: '—',
+    createFailed: '添加用户失败。',
+    columns: {
+      username: '用户名',
+      networks: '已加入的网络',
     },
   },
 };

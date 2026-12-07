@@ -73,6 +73,8 @@ Agent 采用声明式收敛:向控制平面拉取期望状态,与本机实际状
 
 **数据库。** 表结构只在 `server/src/db/schema.ts` 定义。变更结构一律 `db:generate` 产出迁移脚本,不得手写建表语句,也不得在运行时拼 DDL。服务启动即把迁移执行到最新,失败必须抛出。迁移目录在开发期读 `server/drizzle`,产物中读内嵌的那一份;读取端不得写死目录名。
 
+**认证。** 管理端用 JWT(Bearer,HS256),不设服务端会话;账号由本地 `derive` 注入 ctx 的 `authenticatedUser`,不用 `as: 'scoped'`。`JWT_SECRET` 未设置时使用内置默认值,对外部署必须覆盖。Agent 接口用设备令牌,与 JWT 共用 `Authorization` 头但路径不重叠。
+
 **不使用外键。** schema 中不得出现 `.references()`,也不得手写 FOREIGN KEY 约束。表间关联与级联删除由业务代码显式完成:删除父行前必须先清理引用它的子行。
 
 **前端。** 路径别名 `@/*` 指向 `web/src`。样式统一经 Tailwind 与 shadcn 主题变量,不引入第二套样式方案。用户可见文案一律经 i18n,默认语言为 `en`,备选 `zh`,不在组件内硬编码。控件优先取自已安装的 shadcn 与 beUI 源码,不自建等价实现。
