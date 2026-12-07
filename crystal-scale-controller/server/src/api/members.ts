@@ -4,13 +4,13 @@ import { Elysia } from 'elysia';
 import { requireAdmin } from '@/auth/guard';
 import type { Db } from '@/db/database';
 import { devices, members, networks } from '@/db/schema';
-import type { Runner } from '@/wg/exec';
+import type { Runner, SpawnDaemon } from '@/wg/exec';
 import { createWg } from '@/wg/manager';
 
-type Deps = { db: Db; run: Runner };
+type Deps = { db: Db; run: Runner; daemon: SpawnDaemon; platform?: string };
 
-export function membersApi({ db, run }: Deps) {
-  const wg = createWg(run);
+export function membersApi({ db, run, daemon, platform }: Deps) {
+  const wg = createWg(run, daemon, platform);
 
   return new Elysia()
     .onBeforeHandle(requireAdmin(db))

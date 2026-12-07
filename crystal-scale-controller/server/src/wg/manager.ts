@@ -3,15 +3,22 @@ import { rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import type { Runner } from '@/wg/exec';
+import type { Daemon, Runner, SpawnDaemon } from '@/wg/exec';
 
 export type InterfaceSpec = {
-  iface: string;
+  /** Linux 上直接用作接口名;macOS 由 wireguard-go 自行分配,这里只作参考 */
+  name: string;
   /** hub 在该网络里的地址,不带掩码 */
   address: string;
   port: number;
   privateKey: string;
 };
+
+/** `/24`,与本项目分配的网段一致 */
+const NETMASK = '255.255.255.0';
+
+const INTERFACE_POLL_MS = 50;
+const INTERFACE_WAIT_MS = 2000;
 
 /** `wg set ... private-key` 只收文件路径,所以密钥要短暂落盘(0600),用完即删。 */
 async function withKeyFile<T>(key: string, use: (file: string) => Promise<T>): Promise<T> {
@@ -36,17 +43,72 @@ export async function createKeyPair(
   return { privateKey, pubkey };
 }
 
-export function createWg(run: Runner) {
-  return {
-    /** 动态建接口:不留 `/etc/wireguard/*.conf`,网络数量可变。 */
-    async up(spec: InterfaceSpec): Promise<void> {
-      await run(['ip', 'link', 'add', spec.iface, 'type', 'wireguard']);
+function interfaceNames(run: Runner): Promise<string[]> {
+  return run(['wg', 'show', 'interfaces']).then((out) =>
+    out
+      .trim()
+      .split(/\s+/)
+      .filter((name) => name !== ''),
+  );
+}
 
+/** macOS 无法指定接口名,只能对比创建前后,找出 wireguard-go 新挂上的那个。 */
+async function waitForNewInterface(run: Runner, before: string[]): Promise<string> {
+  const deadline = Date.now() + INTERFACE_WAIT_MS;
+
+  while (Date.now() < deadline) {
+    const created = (await interfaceNames(run)).find((name) => !before.includes(name));
+
+    if (created !== undefined) return created;
+
+    await Bun.sleep(INTERFACE_POLL_MS);
+  }
+
+  throw new Error('wireguard-go 未在限定时间内创建接口');
+}
+
+export function createWg(
+  run: Runner,
+  spawnDaemon: SpawnDaemon,
+  platform: string = process.platform,
+) {
+  /** 本进程拉起的 wireguard-go,按接口名记账;进程重启后这张表会空。 */
+  const daemons = new Map<string, Daemon>();
+
+  async function upLinux(spec: InterfaceSpec): Promise<string> {
+    await run(['ip', 'link', 'add', spec.name, 'type', 'wireguard']);
+
+    await withKeyFile(spec.privateKey, async (file) => {
+      await run([
+        'wg',
+        'set',
+        spec.name,
+        'private-key',
+        file,
+        'listen-port',
+        String(spec.port),
+      ]);
+    });
+
+    await run(['ip', 'addr', 'add', `${spec.address}/24`, 'dev', spec.name]);
+    await run(['ip', 'link', 'set', spec.name, 'up']);
+
+    return spec.name;
+  }
+
+  async function upDarwin(spec: InterfaceSpec): Promise<string> {
+    const before = await interfaceNames(run);
+    const daemon = spawnDaemon(['wireguard-go', 'utun']);
+    const iface = await waitForNewInterface(run, before);
+
+    daemons.set(iface, daemon);
+
+    try {
       await withKeyFile(spec.privateKey, async (file) => {
         await run([
           'wg',
           'set',
-          spec.iface,
+          iface,
           'private-key',
           file,
           'listen-port',
@@ -54,12 +116,50 @@ export function createWg(run: Runner) {
         ]);
       });
 
-      await run(['ip', 'addr', 'add', `${spec.address}/24`, 'dev', spec.iface]);
-      await run(['ip', 'link', 'set', spec.iface, 'up']);
+      await run([
+        'ifconfig',
+        iface,
+        'inet',
+        spec.address,
+        spec.address,
+        'netmask',
+        NETMASK,
+      ]);
+      await run(['ifconfig', iface, 'up']);
+    } catch (error) {
+      daemon.stop();
+      daemons.delete(iface);
+
+      throw error;
+    }
+
+    return iface;
+  }
+
+  return {
+    /** 建接口并返回实际接口名:Linux 等于 `spec.name`,macOS 是 `utunN`。 */
+    async up(spec: InterfaceSpec): Promise<string> {
+      return platform === 'darwin' ? upDarwin(spec) : upLinux(spec);
     },
 
     async down(iface: string): Promise<void> {
-      await run(['ip', 'link', 'del', iface]);
+      if (platform !== 'darwin') {
+        await run(['ip', 'link', 'del', iface]);
+
+        return;
+      }
+
+      const daemon = daemons.get(iface);
+
+      if (daemon !== undefined) {
+        daemon.stop();
+        daemons.delete(iface);
+
+        return;
+      }
+
+      // 不是本进程拉起的(例如服务重启过),只能把接口停掉,守护进程会自然留在系统里
+      await run(['ifconfig', iface, 'down']);
     },
 
     /** 加成员用 `wg set`:down/up 会踢掉该网络所有人的连接。 */

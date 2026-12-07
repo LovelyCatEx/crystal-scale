@@ -5,9 +5,11 @@ import { networksApi } from '@/api/networks';
 import { createDatabase } from '@/db/database';
 import { networks } from '@/db/schema';
 import { seedAdmin } from '@/testing/account';
-import type { Runner } from '@/wg/exec';
+import type { Runner, SpawnDaemon } from '@/wg/exec';
 
 type App = { handle: (request: Request) => Promise<Response> };
+
+const noDaemon: SpawnDaemon = () => ({ stop: () => {} });
 
 /**
  * 记录每条命令,并按 `wg genkey` / `wg pubkey` 的调用位置返回假密钥。
@@ -31,7 +33,7 @@ function fakeRunner() {
 function setup() {
   const db = createDatabase(':memory:');
   const { calls, run } = fakeRunner();
-  const app: App = new Elysia().use(networksApi({ db, run }));
+  const app: App = new Elysia().use(networksApi({ db, run, daemon: noDaemon, platform: 'linux' }));
   const cookie = seedAdmin(db);
 
   const call = (method: string, url: string, body?: unknown, withCookie = true) =>
@@ -71,6 +73,7 @@ describe('networks api', () => {
     expect(iface).toBe(`wg-${body.id as string}`);
     expect(body.pubkey).toBe('PUBLIC-KEY');
     expect(body.private_key).toBeUndefined();
+    expect(body.memberCount).toBe(0);
 
     expect(calls).toContainEqual(['ip', 'link', 'add', iface, 'type', 'wireguard']);
     expect(calls).toContainEqual(['ip', 'addr', 'add', '100.64.1.1/24', 'dev', iface]);
@@ -112,7 +115,7 @@ describe('networks api', () => {
 
       throw new Error(`ip: not found (${command.join(' ')}, ${String(stdin)})`);
     };
-    const app: App = new Elysia().use(networksApi({ db, run }));
+    const app: App = new Elysia().use(networksApi({ db, run, daemon: noDaemon, platform: 'linux' }));
     const cookie = seedAdmin(db);
 
     const response = await app.handle(
@@ -125,6 +128,20 @@ describe('networks api', () => {
 
     expect(response.status).toBe(500);
     expect(db.select({ id: networks.id }).from(networks).all()).toHaveLength(0);
+  });
+
+  test('重置邀请码:旧码换新,其余不变', async () => {
+    const { call } = setup();
+    const created = (await (
+      await call('POST', 'http://localhost/api/networks', { name: '临时' })
+    ).json()) as Record<string, unknown>;
+
+    const reset = (await (
+      await call('POST', `http://localhost/api/networks/${created.id as string}/invite/reset`)
+    ).json()) as { invite: string };
+
+    expect(reset.invite).not.toBe(created.invite);
+    expect(reset.invite).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
   });
 
   test('删除:先拆接口再删记录,未知 id 返回 404', async () => {
@@ -142,5 +159,74 @@ describe('networks api', () => {
     expect(calls).toContainEqual(['ip', 'link', 'del', created.iface as string]);
 
     expect((await call('DELETE', 'http://localhost/api/networks/nope')).status).toBe(404);
+  });
+});
+
+describe('networks api(macOS)', () => {
+  test('接口名由 wireguard-go 分配并回填;删除时停掉守护进程', async () => {
+    const db = createDatabase(':memory:');
+    const calls: string[][] = [];
+    const spawned: string[][] = [];
+    let stopped = 0;
+    let ready = false;
+
+    const run: Runner = async (command, stdin) => {
+      calls.push(stdin === undefined ? command : [...command, `stdin:${stdin.trim()}`]);
+
+      if (command[1] === 'genkey') return 'HUB-PRIVATE\n';
+      if (command[1] === 'pubkey') return 'HUB-PUBLIC\n';
+      if (command[1] === 'show' && command[2] === 'interfaces') return ready ? 'utun3\n' : '';
+
+      return '';
+    };
+    const spawn: SpawnDaemon = (command) => {
+      spawned.push(command);
+      ready = true;
+
+      return {
+        stop: () => {
+          stopped += 1;
+        },
+      };
+    };
+
+    const app: App = new Elysia().use(
+      networksApi({ db, run, daemon: spawn, platform: 'darwin' }),
+    );
+    const cookie = seedAdmin(db);
+
+    const created = (await (
+      await app.handle(
+        new Request('http://localhost/api/networks', {
+          method: 'POST',
+          headers: { cookie, 'content-type': 'application/json' },
+          body: JSON.stringify({ name: 'mac' }),
+        }),
+      )
+    ).json()) as Record<string, unknown>;
+
+    expect(created.iface).toBe('utun3');
+    expect(spawned).toContainEqual(['wireguard-go', 'utun']);
+    expect(calls).toContainEqual([
+      'ifconfig',
+      'utun3',
+      'inet',
+      '100.64.1.1',
+      '100.64.1.1',
+      'netmask',
+      '255.255.255.0',
+    ]);
+    expect(calls).toContainEqual(['ifconfig', 'utun3', 'up']);
+    expect(calls.some((command) => command[0] === 'ip')).toBe(false);
+
+    const removed = await app.handle(
+      new Request(`http://localhost/api/networks/${created.id as string}`, {
+        method: 'DELETE',
+        headers: { cookie },
+      }),
+    );
+
+    expect(removed.status).toBe(204);
+    expect(stopped).toBe(1);
   });
 });

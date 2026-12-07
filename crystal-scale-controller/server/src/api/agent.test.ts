@@ -6,9 +6,11 @@ import { membersApi } from '@/api/members';
 import { networksApi } from '@/api/networks';
 import { createDatabase } from '@/db/database';
 import { seedAdmin } from '@/testing/account';
-import type { Runner } from '@/wg/exec';
+import type { Runner, SpawnDaemon } from '@/wg/exec';
 
 type App = { handle: (request: Request) => Promise<Response> };
+
+const noDaemon: SpawnDaemon = () => ({ stop: () => {} });
 
 type Call = {
   body?: unknown;
@@ -35,9 +37,9 @@ async function setup() {
   const db = createDatabase(':memory:');
   const { calls, run } = fakeRunner();
   const app: App = new Elysia()
-    .use(networksApi({ db, run }))
-    .use(membersApi({ db, run }))
-    .use(agentApi({ db, run }));
+    .use(networksApi({ db, run, daemon: noDaemon, platform: 'linux' }))
+    .use(membersApi({ db, run, daemon: noDaemon, platform: 'linux' }))
+    .use(agentApi({ db, run, daemon: noDaemon, platform: 'linux' }));
   const cookie = seedAdmin(db);
 
   const call = (method: string, url: string, options: Call = {}) =>
@@ -179,6 +181,19 @@ describe('agent api', () => {
     ).json()) as { networks: unknown[] };
 
     expect(config.networks).toHaveLength(0);
+  });
+
+  test('列表带出成员数', async () => {
+    const { call, cookie, network, register } = await setup();
+
+    await register('CLIENT-PUBLIC');
+
+    const list = (await (
+      await call('GET', 'http://localhost/api/networks', { cookie })
+    ).json()) as { id: string; memberCount: number }[];
+
+    expect(list[0]?.id).toBe(network.id);
+    expect(list[0]?.memberCount).toBe(1);
   });
 
   test('移除成员:摘掉 peer,配置里不再出现该网络', async () => {

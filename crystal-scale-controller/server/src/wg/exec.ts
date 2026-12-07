@@ -4,6 +4,17 @@
  */
 export type Runner = (command: string[], stdin?: string) => Promise<string>;
 
+/** 常驻子进程:创建后不等待退出,由调用方在需要时停止。 */
+export type Daemon = { stop: () => void };
+
+export type SpawnDaemon = (command: string[]) => Daemon;
+
+export const spawnSystemDaemon: SpawnDaemon = (command) => {
+  const proc = Bun.spawn(command, { stdout: 'ignore', stderr: 'ignore' });
+
+  return { stop: () => void proc.kill() };
+};
+
 export const systemRunner: Runner = async (command, stdin) => {
   const proc = Bun.spawn(command, {
     stdin: stdin === undefined ? 'ignore' : new Blob([stdin]),

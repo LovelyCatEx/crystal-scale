@@ -1,14 +1,14 @@
-import { eq } from 'drizzle-orm';
+import { count, eq } from 'drizzle-orm';
 import { Elysia, t } from 'elysia';
 
 import { hubAddress, inviteCode, newId, nextCidr, nextPort } from '@/alloc/allocator';
 import { requireAdmin } from '@/auth/guard';
 import type { Db } from '@/db/database';
 import { members, networks } from '@/db/schema';
-import type { Runner } from '@/wg/exec';
+import type { Runner, SpawnDaemon } from '@/wg/exec';
 import { createKeyPair, createWg } from '@/wg/manager';
 
-type Deps = { db: Db; run: Runner };
+type Deps = { db: Db; run: Runner; daemon: SpawnDaemon; platform?: string };
 
 /** 对外不返回 hub 私钥。 */
 const publicColumns = {
@@ -22,14 +22,28 @@ const publicColumns = {
   createdAt: networks.createdAt,
 };
 
-export function networksApi({ db, run }: Deps) {
-  const wg = createWg(run);
+export function networksApi({ db, run, daemon, platform }: Deps) {
+  const wg = createWg(run, daemon, platform);
 
   return new Elysia()
     .onBeforeHandle(requireAdmin(db))
-    .get('/api/networks', () =>
-      db.select(publicColumns).from(networks).orderBy(networks.createdAt, networks.port).all(),
-    )
+    .get('/api/networks', () => {
+      const rows = db
+        .select(publicColumns)
+        .from(networks)
+        .orderBy(networks.createdAt, networks.port)
+        .all();
+      const totals = new Map(
+        db
+          .select({ networkId: members.networkId, total: count() })
+          .from(members)
+          .groupBy(members.networkId)
+          .all()
+          .map((row) => [row.networkId, row.total]),
+      );
+
+      return rows.map((row) => ({ ...row, memberCount: totals.get(row.id) ?? 0 }));
+    })
     .post(
       '/api/networks',
       async ({ body, set }) => {
@@ -38,11 +52,11 @@ export function networksApi({ db, run }: Deps) {
         const cidr = nextCidr(rows.map((row) => row.cidr));
         const port = nextPort(rows.map((row) => row.port));
         const id = newId();
-        const iface = `wg-${id}`;
         const address = hubAddress(cidr);
         const { privateKey, pubkey } = await createKeyPair(run);
 
-        await wg.up({ iface, address, port, privateKey });
+        // Linux 用期望名;macOS 由 wireguard-go 分配,实际名取自返回值
+        const iface = await wg.up({ name: `wg-${id}`, address, port, privateKey });
 
         try {
           db.insert(networks)
@@ -66,10 +80,32 @@ export function networksApi({ db, run }: Deps) {
 
         set.status = 201;
 
-        return db.select(publicColumns).from(networks).where(eq(networks.id, id)).get();
+        return {
+          ...db.select(publicColumns).from(networks).where(eq(networks.id, id)).get(),
+          memberCount: 0,
+        };
       },
       { body: t.Object({ name: t.String({ minLength: 1 }) }) },
     )
+    .post('/api/networks/:id/invite/reset', ({ params, set }) => {
+      const row = db
+        .select({ id: networks.id })
+        .from(networks)
+        .where(eq(networks.id, params.id))
+        .get();
+
+      if (row === undefined) {
+        set.status = 404;
+
+        return { message: 'network not found' };
+      }
+
+      const invite = inviteCode();
+
+      db.update(networks).set({ invite }).where(eq(networks.id, params.id)).run();
+
+      return { invite };
+    })
     .delete('/api/networks/:id', async ({ params, set }) => {
       const row = db
         .select({ iface: networks.iface })

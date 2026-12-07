@@ -13,7 +13,7 @@
 | 保留段 | `100.64.0.0/24` | 基础设施,hub 自己的地址用 |
 | hub 地址 | 该网络的 `.1` | 网关位 |
 | 成员地址 | `.2` ~ `.254` | `.0` 与 `.255` 不可用 |
-| 接口名 | `wg-<id>` | id 为 8 位十六进制。网络名可为中文,不适合做 slug;id 天然唯一且可作 ifname |
+| 接口名 | Linux 为 `wg-<id>`;macOS 由 wireguard-go 分配 `utunN` 并回填 | 以创建后的实际名为准,后续 peer 操作都用它 |
 
 **安全组放行 `UDP 51820-51899`** —— 一条规则支持 80 个网络。改这个范围就改网络数量上限。
 
@@ -103,6 +103,21 @@ bun run --cwd server db:migrate    # 手动应用迁移(服务启动时自动执
 | 4 | macOS / Windows Agent | 覆盖更多设备 |
 
 先做 1a:控制平面能创建网络、服务器上真的出现一个 `wg-<slug>` 接口。地基没通之前,Agent 没有东西可连。
+
+## 平台支持
+
+| 平台 | 建接口的命令链 | 依赖 |
+|---|---|---|
+| Linux | `ip link add … type wireguard` → `wg set` → `ip addr add` → `ip link set up` | `wireguard-tools` 与内核 WireGuard 模块 |
+| macOS | `wireguard-go utun` → 轮询 `wg show interfaces` 取新接口名 → `wg set` → `ifconfig` 配址与 up | `brew install wireguard-tools wireguard-go`,接口操作需要 root |
+
+加、删 peer 两边一致,都是 `wg set`,因此成员变更不影响已建立的连接。
+
+macOS 上的三点限制:
+
+- **接口名不可指定**:`utunN` 由 wireguard-go 分配,创建后回填数据库
+- **守护进程随服务进程**:服务重启后句柄丢失,删除网络时退化为 `ifconfig <iface> down`,遗留的 `wireguard-go` 需手工清理
+- **尚无转发层隔离**:macOS 侧的 `pf` 规则未实现(见「实施阶段」1c)
 
 ## 已知边界
 

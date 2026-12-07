@@ -4,7 +4,7 @@ import { Elysia } from 'elysia';
 import { authApi } from '@/api/auth';
 import { networksApi } from '@/api/networks';
 import { createDatabase } from '@/db/database';
-import type { Runner } from '@/wg/exec';
+import type { Runner, SpawnDaemon } from '@/wg/exec';
 
 type App = { handle: (request: Request) => Promise<Response> };
 
@@ -15,9 +15,13 @@ const runner: Runner = async (command) => {
   return '';
 };
 
+const noDaemon: SpawnDaemon = () => ({ stop: () => {} });
+
 function setup() {
   const db = createDatabase(':memory:');
-  const app: App = new Elysia().use(authApi({ db })).use(networksApi({ db, run: runner }));
+  const app: App = new Elysia()
+    .use(authApi({ db }))
+    .use(networksApi({ db, run: runner, daemon: noDaemon, platform: 'linux' }));
 
   const call = (method: string, url: string, body?: unknown, cookie?: string) =>
     app.handle(

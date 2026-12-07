@@ -5,10 +5,10 @@ import { newId, nextMemberIp } from '@/alloc/allocator';
 import { hashToken, newToken } from '@/auth/token';
 import type { Db } from '@/db/database';
 import { type Device, devices, members, networks } from '@/db/schema';
-import type { Runner } from '@/wg/exec';
+import type { Runner, SpawnDaemon } from '@/wg/exec';
 import { createWg } from '@/wg/manager';
 
-type Deps = { db: Db; run: Runner };
+type Deps = { db: Db; run: Runner; daemon: SpawnDaemon; platform?: string };
 
 /** 令牌只以摘要形式落库,明文仅在注册响应里出现。 */
 function authenticate(db: Db, request: Request): Device | null {
@@ -24,8 +24,8 @@ function authenticate(db: Db, request: Request): Device | null {
   return db.select().from(devices).where(eq(devices.tokenHash, hashToken(token))).get() ?? null;
 }
 
-export function agentApi({ db, run }: Deps) {
-  const wg = createWg(run);
+export function agentApi({ db, run, daemon, platform }: Deps) {
+  const wg = createWg(run, daemon, platform);
 
   return new Elysia()
     .post(
