@@ -1,0 +1,169 @@
+# ========== 依赖 ==========
+node_modules/
+.pnpm-store/
+.yarn/
+.yarnrc.yml.tmp
+jspm_packages/
+bower_components/
+vendor/bundle/
+
+# ========== 构建产物 ==========
+dist/
+dist-bin/
+build/
+out/
+.output/
+.vite/
+.turbo/
+.cache/
+.parcel-cache/
+.esbuild/
+.next/
+.nuxt/
+.svelte-kit/
+.vercel/
+.netlify/
+*.tsbuildinfo
+*.tsbuildinfo.*
+
+# ========== 日志 ==========
+*.log
+logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+bun-debug.log*
+bun-error.log*
+
+# ========== 测试与覆盖率 ==========
+coverage/
+.nyc_output/
+*.lcov
+test-results/
+playwright-report/
+blob-report/
+__snapshots__/tmp/
+
+# ========== 环境变量与密钥 ==========
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.keystore
+.npmrc
+!.npmrc.example
+.nexus/settings.local.json
+.claude/settings.local.json
+
+# ========== 运行时数据(本地跑起来的库、临时目录)==========
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+data/
+tmp/
+.tmp/
+*.pid
+*.pid.lock
+*.seed
+
+# ========== 编辑器:JetBrains ==========
+.idea/
+*.iml
+*.ipr
+*.iws
+.fleet/
+.history/
+
+# ========== 编辑器:VS Code ==========
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/launch.json
+!.vscode/tasks.json
+
+# ========== 编辑器:其他 ==========
+*.swp
+*.swo
+*.swn
+*~
+.project
+.classpath
+.settings/
+.sublime-workspace
+.sublime-project
+.vim/
+.nvim/
+.helix/
+.zed/
+
+# ========== 操作系统 ==========
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+.fseventsd
+Icon?
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+Desktop.ini
+$RECYCLE.BIN/
+*.lnk
+
+# ========== 语言与工具链(为后续 agent / 脚本预留)==========
+# Go
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+__debug_bin*
+# Rust
+target/
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+# C / C++
+*.o
+*.a
+*.obj
+*.pdb
+
+# ========== 打包与归档 ==========
+*.tgz
+*.zip
+*.tar
+*.tar.gz
+*.rar
+*.7z
+*.dmg
+*.msi
+
+# ========== 杂项 ==========
+*.bak
+*.orig
+*.rej
+*.tmp
+*.local
+*.local.*
+.eslintcache
+.stylelintcache
