@@ -1,5 +1,8 @@
 import { Elysia } from 'elysia';
 
+import { agentApi } from '@/api/agent';
+import { authApi } from '@/api/auth';
+import { membersApi } from '@/api/members';
 import { networksApi } from '@/api/networks';
 import { embeddedStatic } from '@/common/static/embedded-static';
 import { openDb } from '@/db';
@@ -11,7 +14,10 @@ const db = openDb();
 
 new Elysia()
   .get('/api/health', () => ({ ok: true }))
+  .use(authApi({ db }))
   .use(networksApi({ db, run: systemRunner }))
+  .use(membersApi({ db, run: systemRunner }))
+  .use(agentApi({ db, run: systemRunner }))
   // 静态插件挂在最后:让 /api/* 先匹配,其余路径才落到它手上
   .use(embeddedStatic)
   .listen(PORT);

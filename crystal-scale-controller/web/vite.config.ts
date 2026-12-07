@@ -13,7 +13,7 @@ export default defineConfig({
     },
   },
   server: {
-    port: 5108,
+    port: 6011,
     proxy: {
       '/api': 'http://localhost:6010',
     },

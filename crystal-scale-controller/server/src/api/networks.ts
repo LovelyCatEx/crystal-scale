@@ -2,6 +2,7 @@ import type { Database } from 'bun:sqlite';
 import { Elysia, t } from 'elysia';
 
 import { hubAddress, inviteCode, newId, nextCidr, nextPort } from '@/alloc/allocator';
+import { requireAdmin } from '@/auth/guard';
 import type { Runner } from '@/wg/exec';
 import { createKeyPair, createWg } from '@/wg/manager';
 
@@ -30,6 +31,7 @@ export function networksApi({ db, run }: Deps) {
   const wg = createWg(run);
 
   return new Elysia()
+    .onBeforeHandle(requireAdmin(db))
     .get('/api/networks', () =>
       (db.query('SELECT * FROM networks ORDER BY created_at').all() as NetworkRow[]).map(present),
     )
