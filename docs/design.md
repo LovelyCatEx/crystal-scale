@@ -85,6 +85,7 @@ bun run dev:web        # 只起 web
 bun run typecheck      # 两端类型检查
 bun run test           # bun test
 bun run compile        # → 单文件产物
+sudo ./scripts/dev-server.sh   # 以 root 起 server:建接口是特权操作
 bun run --cwd server db:generate   # 改完 schema 生成迁移
 bun run --cwd server db:migrate    # 手动应用迁移(服务启动时自动执行)
 ```
