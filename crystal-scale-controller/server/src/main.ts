@@ -5,12 +5,12 @@ import { authApi } from '@/api/auth';
 import { membersApi } from '@/api/members';
 import { networksApi } from '@/api/networks';
 import { embeddedStatic } from '@/common/static/embedded-static';
-import { openDb } from '@/db';
+import { createDatabase } from '@/db/database';
 import { systemRunner } from '@/wg/exec';
 
 const PORT = Number(process.env.PORT ?? 6010);
 
-const db = openDb();
+const db = createDatabase();
 
 new Elysia()
   .get('/api/health', () => ({ ok: true }))

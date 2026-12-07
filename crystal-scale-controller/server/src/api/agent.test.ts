@@ -1,11 +1,10 @@
-import type { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
 import { Elysia } from 'elysia';
 
 import { agentApi } from '@/api/agent';
 import { membersApi } from '@/api/members';
 import { networksApi } from '@/api/networks';
-import { openDb } from '@/db';
+import { createDatabase } from '@/db/database';
 import { seedAdmin } from '@/testing/account';
 import type { Runner } from '@/wg/exec';
 
@@ -33,7 +32,7 @@ function fakeRunner() {
 }
 
 async function setup() {
-  const db: Database = openDb(':memory:');
+  const db = createDatabase(':memory:');
   const { calls, run } = fakeRunner();
   const app: App = new Elysia()
     .use(networksApi({ db, run }))
@@ -165,6 +164,21 @@ describe('agent api', () => {
     });
 
     expect(response.status).toBe(204);
+  });
+
+  test('删网络时连带清掉其成员(无外键,由业务代码完成)', async () => {
+    const { call, cookie, network, register } = await setup();
+    const device = await register('CLIENT-PUBLIC');
+
+    const removed = await call('DELETE', `http://localhost/api/networks/${network.id}`, { cookie });
+
+    expect(removed.status).toBe(204);
+
+    const config = (await (
+      await call('GET', 'http://localhost/api/agent/config', { bearer: device.token })
+    ).json()) as { networks: unknown[] };
+
+    expect(config.networks).toHaveLength(0);
   });
 
   test('移除成员:摘掉 peer,配置里不再出现该网络', async () => {

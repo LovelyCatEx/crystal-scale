@@ -1,10 +1,9 @@
-import type { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
 import { Elysia } from 'elysia';
 
 import { authApi } from '@/api/auth';
 import { networksApi } from '@/api/networks';
-import { openDb } from '@/db';
+import { createDatabase } from '@/db/database';
 import type { Runner } from '@/wg/exec';
 
 type App = { handle: (request: Request) => Promise<Response> };
@@ -17,7 +16,7 @@ const runner: Runner = async (command) => {
 };
 
 function setup() {
-  const db: Database = openDb(':memory:');
+  const db = createDatabase(':memory:');
   const app: App = new Elysia().use(authApi({ db })).use(networksApi({ db, run: runner }));
 
   const call = (method: string, url: string, body?: unknown, cookie?: string) =>

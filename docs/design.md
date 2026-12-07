@@ -37,21 +37,25 @@ docs/                                  # 设计说明
 - **只有一份 `.gitignore`,放在根**。路径无关的模式对内嵌目录同样生效,不建第二个
 - 根目录不放源码;运行命令前先进子项目目录
 
-## 数据模型(草案)
+## 数据与迁移
 
-```sql
-networks(id, name, cidr UNIQUE, iface UNIQUE, port UNIQUE, invite UNIQUE, pubkey, privatekey, created_at)
-devices (id, name, platform, last_seen)
-members (id, network_id FK, device_id FK, pubkey, ip, label, enabled, created_at)
-```
+表结构以 `server/src/db/schema.ts` 为准(Drizzle),不在文档里另拄一份。迁移脚本在 `server/drizzle/`。
+
+| 动作 | 位置 / 命令 |
+|---|---|
+| 改表结构 | 编辑 `server/src/db/schema.ts` |
+| 生成迁移 | `bun run --cwd server db:generate` |
+| 应用迁移 | 服务启动时自动执行;也可 `db:migrate` |
 
 约束:
 
-- `UNIQUE(network_id, ip)`
-- `UNIQUE(network_id, pubkey)`
-- `UNIQUE(network_id, device_id)`
+- 唯一约束:`(network_id, ip)`、`(network_id, pubkey)`、`(network_id, device_id)`
+- **不使用外键**:schema 不声明 REFERENCES,关联与级联由业务代码完成(删网络时先删其成员)
+- `devices` 与 `members` 分开:一台物理设备可出现在多个网络里,每个网络一个身份
+- 启动即迁移到最新;迁移失败必须抛出,不带着半旧结构继续服务
+- 迁移目录内嵌进产物,编译时加入 `assets`;读取端从 `Bun.embeddedFiles` 反推前缀
 
-`devices` 与 `members` 分开——一台物理设备可以出现在多个网络里,每个网络一个身份。
+> 早期用 `CREATE TABLE IF NOT EXISTS` 建库的旧库与迁移不兼容,升级时需删掉原数据库文件。
 
 ## API 契约(草案)
 
@@ -81,6 +85,8 @@ bun run dev:web        # 只起 web
 bun run typecheck      # 两端类型检查
 bun run test           # bun test
 bun run compile        # → 单文件产物
+bun run --cwd server db:generate   # 改完 schema 生成迁移
+bun run --cwd server db:migrate    # 手动应用迁移(服务启动时自动执行)
 ```
 
 端口与脚本名以 `package.json` 为准,此处不重复维护。

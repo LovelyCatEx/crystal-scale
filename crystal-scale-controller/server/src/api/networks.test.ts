@@ -1,9 +1,9 @@
-import type { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
 import { Elysia } from 'elysia';
 
 import { networksApi } from '@/api/networks';
-import { openDb } from '@/db';
+import { createDatabase } from '@/db/database';
+import { networks } from '@/db/schema';
 import { seedAdmin } from '@/testing/account';
 import type { Runner } from '@/wg/exec';
 
@@ -29,7 +29,7 @@ function fakeRunner() {
 }
 
 function setup() {
-  const db: Database = openDb(':memory:');
+  const db = createDatabase(':memory:');
   const { calls, run } = fakeRunner();
   const app: App = new Elysia().use(networksApi({ db, run }));
   const cookie = seedAdmin(db);
@@ -105,7 +105,7 @@ describe('networks api', () => {
   });
 
   test('建接口失败时不写库', async () => {
-    const db: Database = openDb(':memory:');
+    const db = createDatabase(':memory:');
     const run: Runner = async (command, stdin) => {
       if (command[1] === 'genkey') return 'PRIVATE-KEY\n';
       if (command[1] === 'pubkey') return 'PUBLIC-KEY\n';
@@ -124,7 +124,7 @@ describe('networks api', () => {
     );
 
     expect(response.status).toBe(500);
-    expect((db.query('SELECT COUNT(*) AS n FROM networks').get() as { n: number }).n).toBe(0);
+    expect(db.select({ id: networks.id }).from(networks).all()).toHaveLength(0);
   });
 
   test('删除:先拆接口再删记录,未知 id 返回 404', async () => {

@@ -4,6 +4,8 @@ import { APP_NAME, APP_VERSION } from '../app.config';
 
 const root = path.resolve(import.meta.dir, '..');
 const webDist = path.join(root, 'web/dist');
+/** 迁移目录随产物分发;内嵌后落在 `drizzle/…`(目录 asset 只保留 basename)。 */
+const migrationsDir = path.join(root, 'server/drizzle');
 
 /** Bun 的交叉编译目标名;未指定时按当前平台出本地产物,便于直接验证。 */
 const hostTarget =
@@ -42,6 +44,12 @@ if (!(await Bun.file(path.join(webDist, 'index.html')).exists())) {
 
 console.log(`\n[2/2] Compile ${target} -> ${path.relative(root, outfile)}`);
 
+const hasMigrations = await Bun.file(path.join(migrationsDir, 'meta/_journal.json')).exists();
+
+if (!hasMigrations) {
+  console.warn('\nserver/drizzle has no migrations; run `bun run --cwd server db:generate` first.');
+}
+
 // `--asset` 只保留 basename,所以前端在产物里是 `dist/...`;读取端从
 // `Bun.embeddedFiles` 反推前缀,不写死目录名。
 const result = await Bun.build({
@@ -52,7 +60,7 @@ const result = await Bun.build({
   compile: {
     target: target as never,
     outfile,
-    assets: [webDist],
+    assets: [webDist, ...(hasMigrations ? [migrationsDir] : [])],
   },
 });
 

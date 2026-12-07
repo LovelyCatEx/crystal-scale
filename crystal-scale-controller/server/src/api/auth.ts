@@ -1,9 +1,8 @@
-import type { Database } from 'bun:sqlite';
+import { eq } from 'drizzle-orm';
 import { Elysia, t } from 'elysia';
 
 import { newId } from '@/alloc/allocator';
 import {
-  type AccountRow,
   clearedCookie,
   createSession,
   currentAccount,
@@ -11,15 +10,17 @@ import {
   readToken,
   sessionCookie,
 } from '@/auth/session';
+import type { Db } from '@/db/database';
+import { accounts } from '@/db/schema';
 
-type Deps = { db: Database };
+type Deps = { db: Db };
 
 function isSecure(request: Request): boolean {
   return new URL(request.url).protocol === 'https:';
 }
 
-function accountCount(db: Database): number {
-  return (db.query('SELECT COUNT(*) AS n FROM accounts').get() as { n: number }).n;
+function accountCount(db: Db): number {
+  return db.select({ id: accounts.id }).from(accounts).all().length;
 }
 
 /**
@@ -48,9 +49,14 @@ export function authApi({ db }: Deps) {
 
         const id = newId();
 
-        db.query(
-          'INSERT INTO accounts (id, username, password_hash, created_at) VALUES (?, ?, ?, ?)',
-        ).run(id, body.username, await Bun.password.hash(body.password), Date.now());
+        db.insert(accounts)
+          .values({
+            id,
+            username: body.username,
+            passwordHash: await Bun.password.hash(body.password),
+            createdAt: Date.now(),
+          })
+          .run();
 
         const { token, maxAge } = createSession(db, id);
 
@@ -65,10 +71,15 @@ export function authApi({ db }: Deps) {
       '/api/auth/login',
       async ({ body, request, set }) => {
         const account = db
-          .query('SELECT * FROM accounts WHERE username = ?')
-          .get(body.username) as AccountRow | null;
+          .select()
+          .from(accounts)
+          .where(eq(accounts.username, body.username))
+          .get();
 
-        if (account === null || !(await Bun.password.verify(body.password, account.password_hash))) {
+        if (
+          account === undefined ||
+          !(await Bun.password.verify(body.password, account.passwordHash))
+        ) {
           set.status = 401;
 
           return { message: 'invalid credentials' };
