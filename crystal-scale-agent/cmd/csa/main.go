@@ -44,20 +44,20 @@ func main() {
 	}
 
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "错误:", err)
+		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
 }
 
 func usage() {
-	fmt.Fprint(os.Stderr, `csa 是 crystal-scale 的设备侧 agent。
+	fmt.Fprint(os.Stderr, `csa is the crystal-scale device agent.
 
-用法:
-  csa register --server URL --user NAME --password PASS [--invite CODE] [--name 设备名]
-  csa run [--interval 30s] [--server URL --user NAME --password PASS [--invite CODE] [--name 设备名]]
+Usage:
+  csa register --server URL --user NAME --password PASS [--invite CODE] [--name NAME]
+  csa run [--interval 30s] [--server URL --user NAME --password PASS [--invite CODE] [--name NAME]]
   csa status
 
-run 在本地无令牌时,若提供了 --server、--user 与 --password,会先完成注册再进入循环。
+When no local token exists, run registers first if --server, --user and --password are given.
 `)
 }
 
@@ -77,7 +77,7 @@ func (o registerOptions) provided() bool {
 
 func (o registerOptions) validate() error {
 	if o.server == "" || o.username == "" || o.password == "" {
-		return errors.New("需要 --server、--user 与 --password")
+		return errors.New("--server, --user and --password are required")
 	}
 
 	return nil
@@ -116,10 +116,10 @@ func registerDevice(ctx context.Context, state *store.State, options registerOpt
 		return err
 	}
 
-	fmt.Println("设备已注册:", registration.DeviceID)
+	fmt.Println("device registered:", registration.DeviceID)
 
 	for _, network := range registration.Networks {
-		fmt.Printf("  网络 %s(%s)\n", network.Name, network.CIDR)
+		fmt.Printf("  network %s (%s)\n", network.Name, network.CIDR)
 	}
 
 	return nil
@@ -129,11 +129,11 @@ func registerDevice(ctx context.Context, state *store.State, options registerOpt
 func register(args []string) error {
 	flags := flag.NewFlagSet("register", flag.ExitOnError)
 	options := registerOptions{}
-	flags.StringVar(&options.server, "server", "", "控制平面地址")
-	flags.StringVar(&options.username, "user", "", "账号")
-	flags.StringVar(&options.password, "password", "", "密码")
-	flags.StringVar(&options.invite, "invite", "", "网络邀请码;携带时同时加入该网络")
-	flags.StringVar(&options.name, "name", "", "设备名称,默认取主机名")
+	flags.StringVar(&options.server, "server", "", "control plane URL")
+	flags.StringVar(&options.username, "user", "", "account name")
+	flags.StringVar(&options.password, "password", "", "account password")
+	flags.StringVar(&options.invite, "invite", "", "invite code; also joins that network")
+	flags.StringVar(&options.name, "name", "", "device name, defaults to the hostname")
 	_ = flags.Parse(args)
 
 	if err := options.validate(); err != nil {
@@ -154,13 +154,13 @@ func register(args []string) error {
 // run 常驻运行。本地无令牌且提供了凭据时,先完成注册。
 func run(args []string) error {
 	flags := flag.NewFlagSet("run", flag.ExitOnError)
-	interval := flags.Duration("interval", 30*time.Second, "同步间隔")
+	interval := flags.Duration("interval", 30*time.Second, "sync interval")
 	options := registerOptions{}
-	flags.StringVar(&options.server, "server", "", "控制平面地址;无令牌时用于注册")
-	flags.StringVar(&options.username, "user", "", "账号;无令牌时用于注册")
-	flags.StringVar(&options.password, "password", "", "密码;无令牌时用于注册")
-	flags.StringVar(&options.invite, "invite", "", "网络邀请码;携带时同时加入该网络")
-	flags.StringVar(&options.name, "name", "", "设备名称,默认取主机名")
+	flags.StringVar(&options.server, "server", "", "control plane URL; used to register when no token exists")
+	flags.StringVar(&options.username, "user", "", "account name; used to register when no token exists")
+	flags.StringVar(&options.password, "password", "", "account password; used to register when no token exists")
+	flags.StringVar(&options.invite, "invite", "", "invite code; also joins that network")
+	flags.StringVar(&options.name, "name", "", "device name, defaults to the hostname")
 	_ = flags.Parse(args)
 
 	state, err := store.Load()
@@ -181,23 +181,32 @@ func run(args []string) error {
 			return err
 		}
 	case state.Token == "":
-		return errors.New("尚未注册:提供 --server、--user 与 --password,或先执行 csa register")
+		return errors.New("not registered: provide --server, --user and --password, or run csa register first")
 	}
 
 	client := control.New(state.Server)
 	manager := wg.NewManager(wg.ExecRunner)
 
+	fmt.Printf("%s starting sync: control plane %s, interval %s\n", timestamp(), state.Server, *interval)
+
 	for {
 		if err := cycle(ctx, client, manager, state); err != nil && ctx.Err() == nil {
-			fmt.Fprintln(os.Stderr, "同步失败:", err)
+			fmt.Fprintf(os.Stderr, "%s sync failed: %v\n", timestamp(), err)
 		}
 
 		select {
 		case <-ctx.Done():
+			fmt.Printf("%s stopped\n", timestamp())
+
 			return nil
 		case <-time.After(*interval):
 		}
 	}
+}
+
+// timestamp 为每轮输出加时间戳,使常驻运行时的进度可辨认。
+func timestamp() string {
+	return time.Now().Format("15:04:05")
 }
 
 func cycle(ctx context.Context, client *control.Client, manager wg.Manager, state *store.State) error {
@@ -221,14 +230,20 @@ func cycle(ctx context.Context, client *control.Client, manager wg.Manager, stat
 	}
 
 	for _, name := range result.Created {
-		fmt.Println("创建网卡:", name)
+		fmt.Println("created interface:", name)
 	}
 
 	for _, name := range result.Deleted {
-		fmt.Println("删除网卡:", name)
+		fmt.Println("deleted interface:", name)
 	}
 
-	return client.Heartbeat(ctx, state.Token)
+	if err := client.Heartbeat(ctx, state.Token); err != nil {
+		return err
+	}
+
+	fmt.Printf("%s sync complete: %d network(s)\n", timestamp(), len(cfg.Networks))
+
+	return nil
 }
 
 // ensureKeyPair 复用已保存的私钥,缺失或无法解析时重新生成。
@@ -259,7 +274,7 @@ func ensureAttached(
 
 		keys, err := ensureKeyPair(wg.ExecRunner, local.PrivateKey)
 		if err != nil {
-			return fmt.Errorf("生成密钥对(需要 wireguard-tools): %w", err)
+			return fmt.Errorf("generate key pair (wireguard-tools required): %w", err)
 		}
 
 		// 先落盘再上报:attach 失败时私钥不丢失,下次以同一公钥重试
@@ -278,7 +293,7 @@ func ensureAttached(
 			return err
 		}
 
-		fmt.Printf("已挂载网络 %s,分配地址 %s\n", network.Name, ip)
+		fmt.Printf("attached network %s, assigned address %s\n", network.Name, ip)
 	}
 
 	return nil
@@ -293,18 +308,18 @@ func status(args []string) error {
 		return err
 	}
 
-	fmt.Println("控制平面:", state.Server)
-	fmt.Println("设备标识:", state.DeviceID)
+	fmt.Println("control plane:", state.Server)
+	fmt.Println("device:", state.DeviceID)
 
 	names, err := wg.InterfaceNames(wg.ExecRunner)
 	if err != nil {
-		return fmt.Errorf("列出网卡(需要 wireguard-tools): %w", err)
+		return fmt.Errorf("list interfaces (wireguard-tools required): %w", err)
 	}
 
-	fmt.Println("本机网卡:", strings.Join(names, ", "))
+	fmt.Println("interfaces:", strings.Join(names, ", "))
 
 	for _, network := range state.Networks {
-		fmt.Printf("  网络 %s → 网卡 %s\n", network.NetworkID, network.Interface)
+		fmt.Printf("  network %s -> interface %s\n", network.NetworkID, network.Interface)
 	}
 
 	return nil

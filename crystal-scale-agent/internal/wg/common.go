@@ -60,7 +60,7 @@ func WriteKeyFile(key string) (string, error) {
 // Netmask 将前缀长度转换为点分十进制掩码。
 func Netmask(prefix int) (string, error) {
 	if prefix < 0 || prefix > 32 {
-		return "", fmt.Errorf("前缀长度越界: %d", prefix)
+		return "", fmt.Errorf("prefix length out of range: %d", prefix)
 	}
 
 	mask := ^uint32(0) << (32 - prefix)

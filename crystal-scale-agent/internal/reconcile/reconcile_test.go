@@ -56,6 +56,9 @@ func config(networkID, address string) control.Config {
 }
 
 func TestApplyCreatesMissingInterfaceAndAppliesPeer(t *testing.T) {
+	// Apply 会写入本地状态,隔离到临时目录以免覆盖真实状态
+	t.Setenv("CRYSTAL_SCALE_AGENT_HOME", t.TempDir())
+
 	manager := &fakeManager{existing: map[string]bool{}}
 	state := &store.State{
 		Server:   "https://control.example",
@@ -86,6 +89,9 @@ func TestApplyCreatesMissingInterfaceAndAppliesPeer(t *testing.T) {
 }
 
 func TestApplyBackfillsAssignedName(t *testing.T) {
+	// Apply 会写入本地状态,隔离到临时目录以免覆盖真实状态
+	t.Setenv("CRYSTAL_SCALE_AGENT_HOME", t.TempDir())
+
 	manager := &fakeManager{existing: map[string]bool{}, assign: "utun7"}
 	state := &store.State{Networks: []store.Network{{NetworkID: "abc12345", PrivateKey: "key"}}}
 
@@ -104,6 +110,9 @@ func TestApplyBackfillsAssignedName(t *testing.T) {
 }
 
 func TestApplyDeletesInterfacesAbsentFromConfig(t *testing.T) {
+	// Apply 会写入本地状态,隔离到临时目录以免覆盖真实状态
+	t.Setenv("CRYSTAL_SCALE_AGENT_HOME", t.TempDir())
+
 	manager := &fakeManager{existing: map[string]bool{"wg-abc12345": true}}
 	state := &store.State{
 		Networks: []store.Network{{NetworkID: "abc12345", Interface: "wg-abc12345", PrivateKey: "key"}},
@@ -124,6 +133,9 @@ func TestApplyDeletesInterfacesAbsentFromConfig(t *testing.T) {
 }
 
 func TestApplyRejectsMissingPrivateKey(t *testing.T) {
+	// Apply 会写入本地状态,隔离到临时目录以免覆盖真实状态
+	t.Setenv("CRYSTAL_SCALE_AGENT_HOME", t.TempDir())
+
 	manager := &fakeManager{existing: map[string]bool{}}
 	state := &store.State{Networks: []store.Network{{NetworkID: "abc12345"}}}
 

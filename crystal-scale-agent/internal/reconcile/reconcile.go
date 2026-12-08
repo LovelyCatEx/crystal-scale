@@ -20,17 +20,17 @@ type Result struct {
 // desired 由远端配置与本地材料生成单网络的期望状态。
 func desired(network control.Network, local store.Network) (wg.Desired, error) {
 	if strings.TrimSpace(local.PrivateKey) == "" {
-		return wg.Desired{}, fmt.Errorf("网络 %s 缺少本地私钥,需重新注册", network.NetworkID)
+		return wg.Desired{}, fmt.Errorf("network %s has no local private key; re-register", network.NetworkID)
 	}
 
 	ip, _, err := net.ParseCIDR(network.Address)
 	if err != nil {
-		return wg.Desired{}, fmt.Errorf("解析地址 %s: %w", network.Address, err)
+		return wg.Desired{}, fmt.Errorf("parse address %s: %w", network.Address, err)
 	}
 
 	_, subnet, err := net.ParseCIDR(network.CIDR)
 	if err != nil {
-		return wg.Desired{}, fmt.Errorf("解析网段 %s: %w", network.CIDR, err)
+		return wg.Desired{}, fmt.Errorf("parse subnet %s: %w", network.CIDR, err)
 	}
 
 	prefix, _ := subnet.Mask.Size()
@@ -61,7 +61,7 @@ func Apply(manager wg.Manager, state *store.State, cfg control.Config) (Result, 
 	for _, network := range cfg.Networks {
 		local, ok := state.Find(network.NetworkID)
 		if !ok {
-			return result, fmt.Errorf("网络 %s 无本地材料,需重新注册", network.NetworkID)
+			return result, fmt.Errorf("network %s has no local material; re-register", network.NetworkID)
 		}
 
 		target, err := desired(network, local)
