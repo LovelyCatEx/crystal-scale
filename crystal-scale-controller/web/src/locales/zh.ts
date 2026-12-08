@@ -44,6 +44,7 @@ export const zh = {
     create: '创建',
     empty: '还没有网络。',
     createFailed: '网络创建失败。',
+    membersCell: '{{devices}} 台设备 / {{users}} 个用户',
     columns: {
       name: '名称',
       cidr: '网段',

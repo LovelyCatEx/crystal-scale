@@ -99,7 +99,12 @@ export function JoinedNetworksPage() {
                 </td>
                 <td className="py-2 font-mono">{network.cidr}</td>
                 <td className="py-2 font-mono">{network.port}</td>
-                <td className="py-2">{network.memberCount}</td>
+                <td className="py-2">
+                  {t('networks.membersCell', {
+                    devices: network.memberCount,
+                    users: network.userCount,
+                  })}
+                </td>
               </tr>
             ))}
           </tbody>

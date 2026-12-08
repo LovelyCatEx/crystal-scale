@@ -1,5 +1,4 @@
-import { and, count, eq } from 'drizzle-orm';
-import { Elysia, t } from 'elysia';
+import { and, count, eq } from 'drizzle-orm';import { Elysia, t } from 'elysia';
 
 import { hubAddress, inviteCode, newId, nextCidr, nextPort } from '@/alloc/allocator';
 import { authCheck, authDerive } from '@/auth/guard';
@@ -25,6 +24,18 @@ const publicColumns = {
 export function networksApi({ db, run, daemon, platform }: Deps) {
   const wg = createWg(run, daemon, platform);
 
+  /** 每个网络加入的账号数,与设备数分开统计。 */
+  function joinedTotals(): Map<string, number> {
+    return new Map(
+      db
+        .select({ networkId: userNetworks.networkId, total: count() })
+        .from(userNetworks)
+        .groupBy(userNetworks.networkId)
+        .all()
+        .map((row) => [row.networkId, row.total]),
+    );
+  }
+
   return new Elysia()
     .derive(authDerive(db))
     .onBeforeHandle(authCheck)
@@ -42,8 +53,13 @@ export function networksApi({ db, run, daemon, platform }: Deps) {
           .all()
           .map((row) => [row.networkId, row.total]),
       );
+      const joiners = joinedTotals();
 
-      return rows.map((row) => ({ ...row, memberCount: totals.get(row.id) ?? 0 }));
+      return rows.map((row) => ({
+        ...row,
+        memberCount: totals.get(row.id) ?? 0,
+        userCount: joiners.get(row.id) ?? 0,
+      }));
     })
     .get('/api/networks/joined', ({ authenticatedUser }) => {
       if (authenticatedUser === null) return [];
@@ -63,8 +79,13 @@ export function networksApi({ db, run, daemon, platform }: Deps) {
           .all()
           .map((row) => [row.networkId, row.total]),
       );
+      const joiners = joinedTotals();
 
-      return rows.map((row) => ({ ...row, memberCount: totals.get(row.id) ?? 0 }));
+      return rows.map((row) => ({
+        ...row,
+        memberCount: totals.get(row.id) ?? 0,
+        userCount: joiners.get(row.id) ?? 0,
+      }));
     })
     .post(
       '/api/networks/join',
@@ -157,6 +178,7 @@ export function networksApi({ db, run, daemon, platform }: Deps) {
         return {
           ...db.select(publicColumns).from(networks).where(eq(networks.id, id)).get(),
           memberCount: 0,
+          userCount: 0,
         };
       },
       { body: t.Object({ name: t.String({ minLength: 1 }) }) },

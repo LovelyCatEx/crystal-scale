@@ -10,6 +10,7 @@ export type NetworkSummary = {
   pubkey: string;
   createdAt: number;
   memberCount: number;
+  userCount: number;
 };
 
 export type MemberSummary = {
@@ -25,7 +26,6 @@ export type MemberSummary = {
 };
 
 export type JoinedNetwork = NetworkSummary & { joinedAt: number };
-
 export function fetchJoinedNetworks(): Promise<JoinedNetwork[]> {
   return authorizedFetch('/api/networks/joined').then((r) => readJson<JoinedNetwork[]>(r));
 }

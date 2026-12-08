@@ -241,17 +241,18 @@ describe('agent api', () => {
     expect(response.status).toBe(204);
   });
 
-  test('列表带出成员数', async () => {
+  test('列表带出设备数与加入账号数', async () => {
     const { admin, call, network, register } = await setup();
 
     await register('CLIENT-PUBLIC');
 
     const list = (await (
       await call('GET', 'http://localhost/api/networks', { authorization: admin.authorization })
-    ).json()) as { id: string; memberCount: number }[];
+    ).json()) as { id: string; memberCount: number; userCount: number }[];
 
     expect(list[0]?.id).toBe(network.id);
     expect(list[0]?.memberCount).toBe(1);
+    expect(list[0]?.userCount).toBe(1);
   });
 
   test('删网络时连带清掉其成员(无外键,由业务代码完成)', async () => {

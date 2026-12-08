@@ -74,6 +74,7 @@ describe('networks api', () => {
     expect(body.pubkey).toBe('PUBLIC-KEY');
     expect(body.private_key).toBeUndefined();
     expect(body.memberCount).toBe(0);
+    expect(body.userCount).toBe(0);
 
     expect(calls).toContainEqual(['ip', 'link', 'add', iface, 'type', 'wireguard']);
     expect(calls).toContainEqual(['ip', 'addr', 'add', '100.64.1.1/24', 'dev', iface]);

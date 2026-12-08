@@ -44,6 +44,7 @@ export const en = {
     create: 'Create',
     empty: 'No networks yet.',
     createFailed: 'Could not create the network.',
+    membersCell: '{{devices}} devices / {{users}} users',
     columns: {
       name: 'Name',
       cidr: 'Subnet',
