@@ -137,5 +137,6 @@ Agent 采用声明式收敛:向控制平面拉取期望状态,与本机实际状
 | `bun run --cwd crystal-scale-controller typecheck` | 两个 workspace 的类型检查 |
 | `bun run --cwd crystal-scale-controller test` | 单元测试 |
 | `bun run --cwd crystal-scale-controller compile` | 前端构建与单文件产物 |
+| `go vet ./...` 与 `go test ./...`(于 `crystal-scale-agent/`) | Agent 的静态检查与单元测试 |
 
 交付以类型检查与单元测试为最低要求。涉及系统调用的路径若未在目标平台实测,须明确标注未覆盖范围。
