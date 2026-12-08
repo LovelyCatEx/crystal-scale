@@ -20,7 +20,7 @@ const CONTENT_TYPES: Record<string, string> = {
   woff2: 'font/woff2',
 };
 
-/** 内嵌的 blob 不带 type,只能按扩展名判。 */
+/** 内嵌 blob 不含 type 属性,以扩展名判定 MIME 类型。 */
 function contentType(name: string): string {
   const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
 
@@ -31,7 +31,7 @@ function serve(file: EmbeddedFile): Response {
   return new Response(file, {
     headers: {
       'content-type': contentType(file.name),
-      // 页面不能缓存:升级后必须取得新壳,否则会停在旧的 JS 入口;带 hash 的资源可以永久缓存
+      // 页面外壳不缓存:升级后须取得新外壳,否则将停留在旧的 JS 入口;带内容哈希的资源可长期缓存
       'cache-control': file.name.endsWith('.html')
         ? 'no-cache'
         : 'public, max-age=31536000, immutable',
@@ -46,8 +46,8 @@ const embedded = Array.from(Bun.embeddedFiles) as unknown as EmbeddedFile[];
 const shell = embedded.find((file) => file.name.endsWith(SHELL));
 
 /**
- * `--asset` 只保留目录的 basename(`web/dist` 落成 `dist/...`),父级路径全部丢失,
- * 因此前缀只能从 shell 那条记录反推 —— 写死目录名会在换 asset 参数时静默失效。
+ * `--asset` 仅保留目录基名(`web/dist` 记为 `dist/...`),父级路径丢失;
+ * 前缀须从 shell 记录反推,硬编码目录名将在 asset 参数变更时静默失效。
  */
 const root = shell === undefined ? '' : shell.name.slice(0, -SHELL.length);
 const files = new Map<string, EmbeddedFile>();
@@ -59,8 +59,8 @@ for (const file of embedded) {
 }
 
 /**
- * 把内嵌的前端从同一个端口提供出去。
- * `Bun.embeddedFiles` 在非编译产物里是空数组,此时退化为空插件,前端仍由 vite 提供。
+ * 由同一端口提供内嵌前端。
+ * 非编译产物下 `Bun.embeddedFiles` 为空数组,此时退化为空插件,前端仍由 vite 提供。
  */
 function createEmbeddedStatic() {
   if (shell === undefined) {
@@ -76,12 +76,12 @@ function createEmbeddedStatic() {
         return serve(file);
       }
 
-      // `/api/*` 不是客户端路由,不兜底到 shell
+      // `/api/*` 不属于客户端路由,不回退至页面外壳
       if (path.startsWith('/api/')) {
         return new Response('not found', { status: 404 });
       }
 
-      // 客户端路由(如 /networks)交给前端 router 处理
+      // 客户端路由交由前端路由处理
       return serve(shell);
     });
 }

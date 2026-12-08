@@ -21,7 +21,7 @@ new Elysia()
   .use(networksApi(deps))
   .use(membersApi(deps))
   .use(agentApi(deps))
-  // 静态插件挂在最后:让 /api/* 先匹配,其余路径才落到它手上
+  // 静态插件置于末位:确保 /api/* 先行匹配,其余路径再由静态插件处理
   .use(embeddedStatic)
   .listen(PORT);
 

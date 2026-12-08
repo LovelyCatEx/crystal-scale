@@ -50,8 +50,8 @@ if (!hasMigrations) {
   console.warn('\nserver/drizzle has no migrations; run `bun run --cwd server db:generate` first.');
 }
 
-// `--asset` 只保留 basename,所以前端在产物里是 `dist/...`;读取端从
-// `Bun.embeddedFiles` 反推前缀,不写死目录名。
+// `--asset` 仅保留基名,前端在产物中记为 `dist/...`;读取端从
+// `Bun.embeddedFiles` 反推前缀,不硬编码目录名。
 const result = await Bun.build({
   entrypoints: [path.join(root, 'server/src/main.ts')],
   target: 'bun',

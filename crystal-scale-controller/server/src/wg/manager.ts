@@ -6,21 +6,21 @@ import path from 'node:path';
 import type { Daemon, Runner, SpawnDaemon } from '@/wg/exec';
 
 export type InterfaceSpec = {
-  /** Linux 上直接用作接口名;macOS 由 wireguard-go 自行分配,这里只作参考 */
+  /** Linux 直接用作网卡名称;macOS 由 wireguard-go 分配,此值仅作参考 */
   name: string;
-  /** hub 在该网络里的地址,不带掩码 */
+  /** hub 在该网络中的地址,不含掩码 */
   address: string;
   port: number;
   privateKey: string;
 };
 
-/** `/24`,与本项目分配的网段一致 */
+/** `/24`,与项目分配的网段一致 */
 const NETMASK = '255.255.255.0';
 
 const INTERFACE_POLL_MS = 50;
 const INTERFACE_WAIT_MS = 2000;
 
-/** `wg set ... private-key` 只收文件路径,所以密钥要短暂落盘(0600),用完即删。 */
+/** `wg set ... private-key` 仅接受文件路径,密钥需短暂落盘(0600),用后立即删除。 */
 async function withKeyFile<T>(key: string, use: (file: string) => Promise<T>): Promise<T> {
   const file = path.join(os.tmpdir(), `crystal-scale-${randomBytes(4).toString('hex')}.key`);
 
@@ -33,7 +33,7 @@ async function withKeyFile<T>(key: string, use: (file: string) => Promise<T>): P
   }
 }
 
-/** hub 的密钥对由服务器的 `wg` 生成,私钥留在服务器,不对外。 */
+/** hub 密钥对由服务端 `wg` 生成,私钥保留在服务器,不对外提供。 */
 export async function createKeyPair(
   run: Runner,
 ): Promise<{ privateKey: string; pubkey: string }> {
@@ -52,7 +52,7 @@ function interfaceNames(run: Runner): Promise<string[]> {
   );
 }
 
-/** macOS 无法指定接口名,只能对比创建前后,找出 wireguard-go 新挂上的那个。 */
+/** macOS 不可指定网卡名称,须比对创建前后的接口列表,识别 wireguard-go 新建的那一个。 */
 async function waitForNewInterface(run: Runner, before: string[]): Promise<string> {
   const deadline = Date.now() + INTERFACE_WAIT_MS;
 
@@ -72,7 +72,7 @@ export function createWg(
   spawnDaemon: SpawnDaemon,
   platform: string = process.platform,
 ) {
-  /** 本进程拉起的 wireguard-go,按接口名记账;进程重启后这张表会空。 */
+  /** 本进程创建的 wireguard-go 进程,按网卡名称索引;进程重启后该映射为空。 */
   const daemons = new Map<string, Daemon>();
 
   async function upLinux(spec: InterfaceSpec): Promise<string> {
@@ -137,7 +137,7 @@ export function createWg(
   }
 
   return {
-    /** 建接口并返回实际接口名:Linux 等于 `spec.name`,macOS 是 `utunN`。 */
+    /** 创建网卡并返回实际名称:Linux 为 `spec.name`,macOS 为 `utunN`。 */
     async up(spec: InterfaceSpec): Promise<string> {
       return platform === 'darwin' ? upDarwin(spec) : upLinux(spec);
     },
@@ -158,11 +158,11 @@ export function createWg(
         return;
       }
 
-      // 不是本进程拉起的(例如服务重启过),只能把接口停掉,守护进程会自然留在系统里
+      // 非本进程创建(如服务曾重启):仅关闭网卡,守护进程保留在系统中
       await run(['ifconfig', iface, 'down']);
     },
 
-    /** 加成员用 `wg set`:down/up 会踢掉该网络所有人的连接。 */
+    /** 新增成员使用 `wg set`:接口重启将中断该网络全部成员的连接。 */
     async addPeer(iface: string, pubkey: string, ip: string): Promise<void> {
       await run(['wg', 'set', iface, 'peer', pubkey, 'allowed-ips', `${ip}/32`]);
     },

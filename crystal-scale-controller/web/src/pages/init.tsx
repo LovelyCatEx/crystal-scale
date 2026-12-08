@@ -30,7 +30,7 @@ export function InitPage({ onDone }: { onDone: () => Promise<void> }) {
       await onDone();
       navigate('/', { replace: true });
     } catch (cause) {
-      // 已初始化(409)时,刷新状态会让路由把人送到登录页
+      // 已初始化时返回 409;刷新状态后由路由跳转至登录页
       setError(reasonOf(cause));
       await onDone();
     }

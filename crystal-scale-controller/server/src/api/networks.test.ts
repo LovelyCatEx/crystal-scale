@@ -12,8 +12,8 @@ type App = { handle: (request: Request) => Promise<Response> };
 const noDaemon: SpawnDaemon = () => ({ stop: () => {} });
 
 /**
- * 记录每条命令,并按 `wg genkey` / `wg pubkey` 的调用位置返回假密钥。
- * 这样 wg 相关逻辑能在没有 wg 的机器上被验证。
+ * 记录每条命令,并按 `wg genkey` / `wg pubkey` 的调用位置返回替代密钥,
+ * 使 wg 相关逻辑可在未安装 wg 的平台上验证。
  */
 function fakeRunner() {
   const calls: string[][] = [];

@@ -18,7 +18,7 @@ function authHeaders(): Record<string, string> {
   return token === null ? {} : { authorization: `Bearer ${token}` };
 }
 
-/** 所有管理端请求都走这里:统一带上 localStorage 里的 JWT。 */
+/** 管理端请求统一经此发起,附带 localStorage 中的 JWT。 */
 export function authorizedFetch(input: string, init: RequestInit = {}): Promise<Response> {
   return fetch(input, {
     ...init,

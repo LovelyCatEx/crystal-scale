@@ -8,7 +8,7 @@ import { accounts, networks, userNetworks } from '@/db/schema';
 
 type Deps = { db: Db };
 
-/** 账号列表,并带上每个账号已加入的网络(由 members.user_id 汇总)。 */
+/** 账号列表,附带各账号已加入的网络(由 `user_networks` 汇总)。 */
 export function usersApi({ db }: Deps) {
   return new Elysia()
     .derive(authDerive(db))

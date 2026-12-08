@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 
-/** 网段从 100.64.1.0/24 起;100.64.0.0/24 留给基础设施。 */
+/** 网段自 100.64.1.0/24 起;100.64.0.0/24 预留基础设施。 */
 const CIDR_BASE = '100.64';
 const CIDR_FIRST = 1;
 const CIDR_LAST = 254;
@@ -9,7 +9,7 @@ const CIDR_LAST = 254;
 const PORT_FIRST = 51820;
 const PORT_LAST = 51899;
 
-/** 成员地址从 .2 起,.1 给 hub,.0 与 .255 不可用。 */
+/** 成员地址自 `.2` 起;`.1` 保留给 hub;`.0` 与 `.255` 不可分配。 */
 const HOST_FIRST = 2;
 const HOST_LAST = 254;
 
@@ -54,7 +54,7 @@ export function nextMemberIp(cidr: string, used: string[]): string {
   throw new Error('网段内地址已耗尽');
 }
 
-/** 网络 id 同时用作接口名的后缀(`wg-<id>`),8 位十六进制。 */
+/** 网络 id 同时作为网卡名称的后缀(`wg-<id>`),8 位十六进制。 */
 export function newId(): string {
   return randomBytes(4).toString('hex');
 }

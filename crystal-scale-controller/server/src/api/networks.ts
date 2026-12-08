@@ -9,7 +9,7 @@ import { createKeyPair, createWg } from '@/wg/manager';
 
 type Deps = { db: Db; run: Runner; daemon: SpawnDaemon; platform?: string };
 
-/** 对外不返回 hub 私钥。 */
+/** 对外响应不包含 hub 私钥。 */
 const publicColumns = {
   id: networks.id,
   name: networks.name,
@@ -150,7 +150,7 @@ export function networksApi({ db, run, daemon, platform }: Deps) {
         const address = hubAddress(cidr);
         const { privateKey, pubkey } = await createKeyPair(run);
 
-        // Linux 用期望名;macOS 由 wireguard-go 分配,实际名取自返回值
+        // Linux 采用预期名称;macOS 由 wireguard-go 分配,实际名称取自返回值
         const iface = await wg.up({ name: `wg-${id}`, address, port, privateKey });
 
         try {
@@ -216,7 +216,7 @@ export function networksApi({ db, run, daemon, platform }: Deps) {
       }
 
       await wg.down(row.iface);
-      // 不建外键:先清掉引用该网络的行,再删网络本身
+      // 不使用外键:先删除引用该网络的成员行,再删除网络记录
       db.delete(members).where(eq(members.networkId, params.id)).run();
       db.delete(networks).where(eq(networks.id, params.id)).run();
 

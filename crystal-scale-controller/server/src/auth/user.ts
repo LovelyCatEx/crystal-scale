@@ -9,7 +9,7 @@ export type AuthenticatedUser = {
   username: string;
 };
 
-/** 从 `Authorization: Bearer <jwt>` 取出账号;令牌无效或账号已删除则返回 null。 */
+/** 从 `Authorization: Bearer <jwt>` 解析账号;令牌无效或账号已删除时返回 null。 */
 export async function currentUser(db: Db, request: Request): Promise<AuthenticatedUser | null> {
   const header = request.headers.get('authorization') ?? '';
   const prefix = 'Bearer ';

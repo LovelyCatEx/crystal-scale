@@ -10,7 +10,7 @@ import { createWg } from '@/wg/manager';
 
 type Deps = { db: Db; run: Runner; daemon: SpawnDaemon; platform?: string };
 
-/** 令牌只以摘要形式落库,明文仅在注册响应里出现。 */
+/** 令牌仅以摘要形式落库,明文只在注册响应中出现一次。 */
 function authenticate(db: Db, request: Request): Device | null {
   const header = request.headers.get('authorization') ?? '';
   const prefix = 'Bearer ';
@@ -27,7 +27,7 @@ function authenticate(db: Db, request: Request): Device | null {
 export function agentApi({ db, run, daemon, platform }: Deps) {
   const wg = createWg(run, daemon, platform);
 
-  /** 设备进了这个网络,所以该账号也算加入了它。 */
+  /** 设备接入该网络,同时记录账号对该网络的加入关系。 */
   function markJoined(userId: string, networkId: string, at: number): void {
     db.insert(userNetworks)
       .values({ userId, networkId, createdAt: at })
@@ -45,7 +45,7 @@ export function agentApi({ db, run, daemon, platform }: Deps) {
           .where(eq(accounts.username, body.username))
           .get();
 
-        // 注册不仅要邀请码,还要账号密码:成员据此归属到账号。
+        // 注册须同时提供邀请码与账号密码:成员据此归属到该账号。
         if (
           account === undefined ||
           !(await Bun.password.verify(body.password, account.passwordHash))
@@ -104,7 +104,7 @@ export function agentApi({ db, run, daemon, platform }: Deps) {
           .where(and(eq(members.networkId, network.id), eq(members.deviceId, deviceId)))
           .get();
 
-        // 重新注册:同一设备换密钥时,先摘旧 peer 再挂新的,虚拟 IP 保持不变。
+        // 重新注册:同一设备更换密钥时先移除旧 peer,再以原虚拟 IP 注册新 peer。
         if (existing !== undefined) {
           if (existing.pubkey !== body.pubkey) {
             await wg.removePeer(network.iface, existing.pubkey);
@@ -177,7 +177,7 @@ export function agentApi({ db, run, daemon, platform }: Deps) {
         return { message: 'unauthorized' };
       }
 
-      // hub 地址取自本次请求的主机名:接入方既然能到这里,就能用同一主机名连隧道端口。
+      // hub 地址取自本次请求的主机名:请求方可访问该主机名,即可用同一主机名连接隧道端口。
       const host = new URL(request.url).hostname;
       const rows = db
         .select({

@@ -91,7 +91,7 @@ async function setup() {
 }
 
 describe('agent api', () => {
-  test('邀请码加账号密码注册:分配地址、挂上 peer、返回令牌', async () => {
+  test('邀请码与账号密码注册:分配地址、新增 peer、返回令牌', async () => {
     const { calls, network, register } = await setup();
     const { response, body } = await register('CLIENT-PUBLIC');
 
@@ -124,7 +124,7 @@ describe('agent api', () => {
     expect(badInvite.response.status).toBe(404);
   });
 
-  test('同一设备重复注册沿用地址;换密钥时先摘旧 peer', async () => {
+  test('同一设备重复注册沿用地址;更换密钥时先移除旧 peer', async () => {
     const { register } = await setup();
     const first = await register('OLD-PUBLIC');
     const second = await register('NEW-PUBLIC', { deviceId: first.body.deviceId as string });
@@ -158,7 +158,7 @@ describe('agent api', () => {
 
     expect(mine.map((row) => row.id)).toEqual([network.id]);
 
-    // 另一个账号不应看到别人加入的网络
+    // 其他账号不可见该加入关系
     const other = (await (
       await call('POST', 'http://localhost/api/users', {
         authorization: admin.authorization,
@@ -274,7 +274,7 @@ describe('agent api', () => {
     expect(config.networks).toHaveLength(0);
   });
 
-  test('移除成员:摘掉 peer,配置里不再出现该网络', async () => {
+  test('移除成员:移除 peer 后配置不再包含该网络', async () => {
     const { admin, call, calls, network, register } = await setup();
     const { body: registered } = await register('CLIENT-PUBLIC');
 

@@ -1,8 +1,8 @@
 import { SignJWT, jwtVerify } from 'jose';
 
 /**
- * 未设置 `JWT_SECRET` 时的兜底密钥:有默认值才能零配置启动。
- * 默认值是公开的,任何人可据此伪造令牌——对外部署必须覆盖。
+ * 未配置 `JWT_SECRET` 时使用的默认密钥:提供默认值以支持零配置启动。
+ * 该默认值公开可查,可据此伪造令牌;对外部署必须覆盖。
  */
 const DEFAULT_SECRET = 'crystal-scale-insecure-default-secret';
 

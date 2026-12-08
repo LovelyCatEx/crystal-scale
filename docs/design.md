@@ -1,169 +1,186 @@
 # 设计说明
 
-`CLAUDE.md` 只放不变式与约束。会演进的内容——资源规划、表结构、接口清单、命令、阶段、边界——记在这里。
+`CLAUDE.md` 仅承载不变式与约束。资源规划、表结构、接口清单、命令、阶段与边界等演进内容记录于此。
 
 ## 资源规划
 
-网络创建时从固定池里各取一份,删除时回收。
+创建网络时从固定池中各取一份,删除时全部回收。
 
 | 资源 | 当前取值 | 说明 |
 |---|---|---|
-| UDP 端口 | 从 `51820` 起顺序分配 | 每网络一个,`UNIQUE` |
-| 网段 | 从 `100.64.0.0/16` 切 `/24` | 业务网络从 `100.64.1.0/24` 起 |
-| 保留段 | `100.64.0.0/24` | 基础设施,hub 自己的地址用 |
+| UDP 端口 | 自 `51820` 起顺序分配 | 每网络一个,`UNIQUE` |
+| 网段 | 从 `100.64.0.0/16` 切分 `/24` | 业务网络自 `100.64.1.0/24` 起 |
+| 保留段 | `100.64.0.0/24` | 预留基础设施 |
 | hub 地址 | 该网络的 `.1` | 网关位 |
-| 成员地址 | `.2` ~ `.254` | `.0` 与 `.255` 不可用 |
-| 接口名 | Linux 为 `wg-<id>`;macOS 由 wireguard-go 分配 `utunN` 并回填 | 以创建后的实际名为准,后续 peer 操作都用它 |
+| 成员地址 | `.2` ~ `.254` | `.0` 与 `.255` 不可分配 |
+| 接口名 | Linux 为 `wg-<id>`;macOS 由 `wireguard-go` 分配 `utunN` | 以创建后的实际名称为准,后续 peer 操作均引用该名称 |
 
-**安全组放行 `UDP 51820-51899`** —— 一条规则支持 80 个网络。改这个范围就改网络数量上限。
+安全组需放行 `UDP 51820-51899`:一条规则支持 80 个网络。该范围宽度即网络数量上限。
 
 ## 目录布局
 
 ```
-crystal-scale-controller/               # 控制平面(含中继)
-  app.config.ts                        # 应用名 / 版本唯一来源,两端直接 import
-  scripts/compile.ts                   # web build → bun build --compile --asset web/dist
-  server/src/                          # 入口、路由、db、alloc、wg、fw、secrets
+crystal-scale-controller/               # 控制平面,兼作中继
+  app.config.ts                        # 应用名与版本号的唯一来源
+  scripts/compile.ts                   # 前端构建与单文件打包
+  server/src/                          # 入口、路由、db、alloc、wg、auth
   server/src/common/static/embedded-static.ts   # 内嵌前端,单端口
-  web/                                 # 管理面板;vite.config.ts 把 /api 代理到 server
+  web/                                 # 管理面板;vite 将 /api 代理至 server
 
-crystal-scale-agent/                   # 每台设备上的执行器,Phase 1 仅 Linux
+crystal-scale-agent/                   # 设备侧执行器
 docs/                                  # 设计说明
 ```
 
-仓库根的约定:
+仓库根约定:
 
-- **不设根 `package.json`**。两个子项目各自独立安装、构建、部署;控制平面用 `bun install` + `bun run`
-- **只有一份 `.gitignore`,放在根**。路径无关的模式对内嵌目录同样生效,不建第二个
-- 根目录不放源码;运行命令前先进子项目目录
+- 不设根 `package.json`;两个子项目各自安装、构建与部署
+- 仅一份 `.gitignore`,置于根目录;路径无关模式对内嵌目录同样生效
+- 根目录不存放源码;执行命令前进入对应子项目目录
 
 ## 数据与迁移
 
-表结构以 `server/src/db/schema.ts` 为准(Drizzle),不在文档里另拄一份。迁移脚本在 `server/drizzle/`。
+表结构以 `server/src/db/schema.ts` 为准(Drizzle),不在文档中重复维护。迁移脚本位于 `server/drizzle/`。
 
 | 动作 | 位置 / 命令 |
 |---|---|
-| 改表结构 | 编辑 `server/src/db/schema.ts` |
+| 修改表结构 | 编辑 `server/src/db/schema.ts` |
 | 生成迁移 | `bun run --cwd server db:generate` |
-| 应用迁移 | 服务启动时自动执行;也可 `db:migrate` |
+| 应用迁移 | 服务启动时自动执行;亦可执行 `db:migrate` |
 
 约束:
 
-- 唯一约束:`(network_id, ip)`、`(network_id, pubkey)`、`(network_id, device_id)`
-- **不使用外键**:schema 不声明 REFERENCES,关联与级联由业务代码完成(删网络时先删其成员)
-- `devices` 与 `members` 分开:一台物理设备可出现在多个网络里,每个网络一个身份
-- 启动即迁移到最新;迁移失败必须抛出,不带着半旧结构继续服务
-- 迁移目录内嵌进产物,编译时加入 `assets`;读取端从 `Bun.embeddedFiles` 反推前缀
+- 唯一索引:`(network_id, ip)`、`(network_id, pubkey)`、`(network_id, device_id)`
+- 不使用外键:schema 不声明 REFERENCES,关联与级联由业务代码完成
+- `devices` 与 `members` 分离:一台物理设备可加入多个网络,每个网络对应一个身份
+- `user_networks` 记录账号与网络的加入关系,与设备无关
+- 启动时迁移至最新版本;失败必须抛出,不以未完成的状态继续服务
+- 迁移目录随产物内嵌,编译时加入 `assets`;读取端从 `Bun.embeddedFiles` 反推前缀
 
-> 早期用 `CREATE TABLE IF NOT EXISTS` 建库的旧库与迁移不兼容,升级时需删掉原数据库文件。
+早期以 `CREATE TABLE IF NOT EXISTS` 建立的数据库与迁移机制不兼容,升级时须删除原数据库文件。
 
-## API 契约(草案)
+## 接口清单
 
 ```
-# 管理端(管理员)
-POST   /api/networks               创建网络 { name, cidr }
-PATCH  /api/networks/:id           改网段(危险)
+# 初始化与登录(公开)
+GET    /api/auth/state               → { initialized }
+POST   /api/auth/init                { username, password } → { token }
+POST   /api/auth/login               { username, password } → { token }
+GET    /api/auth/me                  → { id, username }
+
+# 用户管理
+GET    /api/users                    → 账号列表,含各自已加入的网络
+POST   /api/users                    { username, password }
+
+# 网络管理
+GET    /api/networks                 → 含 memberCount 与 userCount
+POST   /api/networks                 { name }
+DELETE /api/networks/:id
 POST   /api/networks/:id/invite/reset
 GET    /api/networks/:id/members
-PATCH  /api/members/:id            改 IP / 改名 / 禁用
 DELETE /api/members/:id
 
-# Agent 端
-POST   /api/register               { invite, pubkey, deviceName, platform } → { deviceId, token }
-GET    /api/agent/config           拉期望状态
-POST   /api/agent/heartbeat        上报在线与实际状态
+# 加入关系
+GET    /api/networks/joined          → 当前账号已加入的网络
+POST   /api/networks/join            { invite }
+
+# Agent
+POST   /api/register                 { invite, username, password, pubkey, deviceName, platform, deviceId? }
+GET    /api/agent/config             → 本设备的网络列表
+POST   /api/agent/heartbeat
 ```
 
-`GET /api/agent/config` **只返回调用者自己的信息**,不含其他成员的公钥或地址。成员名单只在 WebUI 里看。
+管理端接口要求 `Authorization: Bearer <JWT>`;Agent 接口要求 `Authorization: Bearer <设备令牌>`。两者路径不重叠。
+
+`GET /api/agent/config` 仅返回调用者自身的信息,不包含其他成员的地址或公钥。成员名单仅在管理面板中呈现。
 
 ## 命令
 
 ```bash
-bun run dev            # server + web 并行
-bun run dev:server     # 只起 server
-bun run dev:web        # 只起 web
-bun run typecheck      # 两端类型检查
-bun run test           # bun test
-bun run compile        # → 单文件产物
-sudo ./scripts/dev-server.sh   # 以 root 起 server:建接口是特权操作
-bun run --cwd server db:generate   # 改完 schema 生成迁移
-bun run --cwd server db:migrate    # 手动应用迁移(服务启动时自动执行)
+bun run dev            # server 与 web 并行
+bun run dev:server     # 仅启动 server
+bun run dev:web        # 仅启动 web
+bun run typecheck      # 两个 workspace 的类型检查
+bun run test           # 单元测试
+bun run compile        # 前端构建与单文件产物
+sudo ./scripts/dev-server.sh        # 以 root 启动 server
+bun run --cwd server db:generate    # 修改 schema 后生成迁移
+bun run --cwd server db:migrate     # 手动应用迁移
 ```
 
-端口与脚本名以 `package.json` 为准,此处不重复维护。
+端口与脚本名称以 `package.json` 为准,此处不重复维护。
 
 ## 实施阶段
 
 | Phase | 内容 | 验收 |
 |---|---|---|
-| 1a | db + 建网络 API + wg 接口管理 | 命令行能看到 `wg-<slug>` 起来 |
-| 1b | 注册流程 + Agent + 下发配置 | 两台机器能 ping 通 |
-| 1c | 多网络 + 隔离 + WebUI | 三个网络互不串 |
-| 2 | 信封中继(WebSocket/443) | hub 看不到明文,能穿 443 |
-| 3 | 打洞直连 | 延迟下降 |
-| 4 | macOS / Windows Agent | 覆盖更多设备 |
+| 1a | 数据库、建网络接口、wg 接口管理 | 服务器上出现对应网卡 |
+| 1b | 注册流程、Agent、配置下发 | 两台设备互通 |
+| 1c | 多网络、转发层隔离、管理面板 | 网络之间互不可达 |
+| 2 | 信封中继(WebSocket/443) | hub 不可见明文,可穿越仅开放 443 的网络 |
+| 3 | 打洞直连 | 延迟与中继带宽下降 |
+| 4 | macOS 与 Windows Agent | 覆盖更多设备 |
 
-先做 1a:控制平面能创建网络、服务器上真的出现一个 `wg-<slug>` 接口。地基没通之前,Agent 没有东西可连。
+优先完成 1a:前置条件未满足时,Agent 无可用目标。
 
 ## 平台支持
 
-| 平台 | 建接口的命令链 | 依赖 |
+| 平台 | 创建网卡的命令序列 | 依赖 |
 |---|---|---|
 | Linux | `ip link add … type wireguard` → `wg set` → `ip addr add` → `ip link set up` | `wireguard-tools` 与内核 WireGuard 模块 |
-| macOS | `wireguard-go utun` → 轮询 `wg show interfaces` 取新接口名 → `wg set` → `ifconfig` 配址与 up | `brew install wireguard-tools wireguard-go`,接口操作需要 root |
+| macOS | `wireguard-go utun` → 轮询 `wg show interfaces` 取得新名称 → `wg set` → `ifconfig` 配置地址并启用 | `brew install wireguard-tools wireguard-go`;接口操作需 root |
 
-加、删 peer 两边一致,都是 `wg set`,因此成员变更不影响已建立的连接。
+增删 peer 两端一致,均使用 `wg set`,成员变更不影响已建立的连接。
 
-macOS 上的三点限制:
+macOS 的三项限制:
 
-- **接口名不可指定**:`utunN` 由 wireguard-go 分配,创建后回填数据库
-- **守护进程随服务进程**:服务重启后句柄丢失,删除网络时退化为 `ifconfig <iface> down`,遗留的 `wireguard-go` 需手工清理
-- **尚无转发层隔离**:macOS 侧的 `pf` 规则未实现(见「实施阶段」1c)
+- **网卡名称不可指定**:`utunN` 由 `wireguard-go` 分配,创建后回填数据库
+- **守护进程随服务进程**:服务重启后句柄丢失,删除网络时退化为 `ifconfig <iface> down`,遗留的 `wireguard-go` 进程需手工处理
+- **尚无转发层隔离**:macOS 侧 `pf` 规则未实现(见实施阶段 1c)
 
 ## 认证
 
-登录返回 JWT(HS256),前端存在 localStorage 并放入 `Authorization: Bearer`;服务端**不保存会话**,只验签。
+登录返回 JWT(HS256),前端存于 localStorage 并在 `Authorization: Bearer` 中携带;服务端不保存会话,仅验签。
 
-- **签名密钥**取 `JWT_SECRET`;未设置时用内置默认值,服务照常启动。默认值是公开的,任何人可据此伪造令牌——**对外部署必须覆盖**
-- **ctx 注入**:管理端接口用本地 `derive` 把账号作为 `authenticatedUser` 放进 ctx。不要用 `as: 'scoped'`——它会作用到所在实例的全部路由,把同一实例里的登录接口一起挡住
-- **两个令牌域**:Agent 接口用设备令牌,管理端用 JWT;两者共用 `Authorization` 头但路径不重叠
-- **注册要两样**:除邀请码外还要账号密码,成员据此归属到账号;同时记一条 `user_networks`,用户页与“已加入的网络”因此不需要设备就能显示
-- **加入与设备分离**:网页上用邀请码加入只写 `user_networks`(用户级关系),WireGuard 成员仍由 agent 注册产生;两者各管一层
+- **签名密钥**取自 `JWT_SECRET`;未配置时使用内置默认值,服务照常启动。该默认值公开可查,可据此伪造令牌,对外部署必须覆盖
+- **ctx 注入**:管理端接口通过本地 `derive` 将账号以 `authenticatedUser` 注入 ctx。不得使用 `as: 'scoped'`:其作用范围为所在实例的全部路由,将连带拦截同一实例中的公开接口
+- **两个令牌域**:Agent 接口使用设备令牌,管理端使用 JWT;两者共用 `Authorization` 头,路径不重叠
+- **注册需两类凭据**:除邀请码外还需账号与密码,成员据此归属到账号,同时写入一条 `user_networks`
+- **加入与设备分离**:网页输入邀请码加入仅写入 `user_networks`;WireGuard 成员仍由 Agent 注册产生
 
 ## 已知边界
 
 | 边界 | 影响 | 归属 |
 |---|---|---|
-| 端口范围宽度 = 网络数量上限 | 80 个网络 | 可扩到 51820-51999 |
-| hub 扛所有流量 | 带宽为成员之和,传文件会打爆 | Phase 3 打洞解决 |
-| hub 能看到明文 | Phase 1 的取舍 | Phase 2 端到端加密 |
-| 同网络内不设防 | 局域网语义 | 靠邀请码控制准入 |
-| 家庭宽带多无公网 IPv4 | 双方都在 NAT 后时无法直连 | Phase 2/3 |
+| 端口范围宽度等于网络数量上限 | 80 个网络 | 可扩展至 51820-51999 |
+| hub 承担全部流量 | 带宽为全体成员之和,大文件传输将占满上行 | Phase 3 |
+| hub 可读取明文 | Phase 1 的取舍 | Phase 2 端到端加密 |
+| 网络内不设访问控制 | 局域网的语义 | 准入由邀请码控制 |
+| 家庭宽带普遍无公网 IPv4 | 双方均位于 NAT 后时无法直连 | Phase 2/3 |
 
-## 为什么一个网络要一套物理资源
+## 决策理由
 
-隔离可以靠 iptables 规则做(单接口 + 精确放行),也可以靠结构做(每网络一个接口)。
+### 一个网络一套物理资源
 
-选结构的理由:
+隔离可由转发规则实现(单接口配合精确放行),亦可由结构实现(每网络一张网卡)。
 
-- **规则漏一条就串网,结构不会。** 一个 peer 的包只能从它所在的接口进出,不需要事后校验
-- 加网络时不用重算规则,只是多一个接口
-- 成本是一个网络一个 UDP 端口,换来的是"隔离不依赖实现正确性"
+选择结构的理由:
 
-代价是端口范围即网络上限,并且安全组需要放行一个范围。
+- 转发规则一旦遗漏即产生跨网络转发;结构隔离不存在该失效模式
+- 新增网络无需重算规则
+- 代价为每网络占用一个 UDP 端口,收益是隔离不依赖实现正确性
 
-## 为什么 Phase 1 用 hub 中转而不是直连
+### Phase 1 采用 hub 中转
 
-直连要求至少一方能在公网上被找到。家庭宽带普遍在 CGNAT 后面,两边都在 NAT 后时没有任何一方能被连上,必须有第三方参与。
+直连要求至少一方具备公网可达地址。家庭宽带普遍位于 CGNAT 之后,双方均不可被动连接,因此需要第三方参与。
 
-hub 中转不解决 NAT,只是绕开它:双方都主动连 hub,NAT 只看到出站连接。代价是延迟翻倍、hub 带宽为成员之和、hub 能看到明文。
+hub 中转不消除 NAT,而是回避:双方均主动连接 hub,出站连接由 NAT 放行。代价为延迟增加、hub 带宽等于全体成员之和、且 hub 可读取明文。
 
-Phase 2 换成信封中继后,网络只存在于应用层(按节点 ID 转发),不再映射到内核资源,网络数量才真正自由。
+Phase 2 改为信封中继后,网络仅存在于应用层(按节点标识转发),不再映射内核资源,网络数量不再受端口数量约束。
 
-## 为什么信任粒度是网络
+### 信任粒度为网络
 
-局域网内不设防是语义,不是缺陷。物理局域网同样:同一台交换机下,嗅探、ARP 欺骗、端口扫描都做得到。
+网络内不设访问控制属语义而非缺陷。物理局域网同样如此:同一交换机下,嗅探、ARP 欺骗与端口扫描均可行。
 
-因此技术边界只有两条:网络之间绝对隔离;谁能进网络(邀请码)。
+技术边界因此仅有两条:网络之间强制隔离;成员准入由邀请码控制。
 
-网络内部的行为靠"只跟熟人玩"这个社会约束,不靠技术。
+网络内的行为约束来自成员筛选,不来自技术手段。

@@ -23,7 +23,7 @@ type ShellProps = {
   onLogout: () => void;
 };
 
-/** 顶部一行 + 左侧菜单 + 右侧内容的骨架,登录后的所有页面共用。 */
+/** 布局骨架:顶部栏、左侧菜单与右侧内容区,登录后各页面共用。 */
 export function AppShell({ username, onLogout }: ShellProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();

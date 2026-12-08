@@ -1,6 +1,6 @@
 /**
- * 执行一条系统命令并返回 stdout;非零退出抛错。
- * 抽成类型是为了让 wg 相关逻辑能在没有 wg 的机器上被测试。
+ * 执行系统命令并返回 stdout;非零退出时抛出异常。
+ * 抽象为类型,以便 wg 相关逻辑在未安装 wg 的平台上测试。
  */
 export type Runner = (command: string[], stdin?: string) => Promise<string>;
 

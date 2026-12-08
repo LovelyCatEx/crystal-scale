@@ -4,7 +4,7 @@ import { initReactI18next } from 'react-i18next';
 import { en } from '@/locales/en';
 import { zh } from '@/locales/zh';
 
-/** 英文为默认,中文为备选。 */
+/** 默认语言为 `en`,备选 `zh`。 */
 export const LOCALES = ['en', 'zh'] as const;
 
 void i18n.use(initReactI18next).init({

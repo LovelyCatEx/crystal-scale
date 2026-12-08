@@ -13,7 +13,7 @@ export function fetchAuthState(): Promise<AuthState> {
   return fetch('/api/auth/state', { credentials: 'same-origin' }).then((r) => readJson<AuthState>(r));
 }
 
-/** 令牌失效时清掉本地副本并返回 null,让调用方回到登录页。 */
+/** 令牌失效时清除本地副本并返回 null,由调用方跳转登录页。 */
 export async function fetchCurrentUser(): Promise<CurrentUser | null> {
   if (getToken() === null) return null;
 
@@ -48,7 +48,7 @@ export async function loginAccount(username: string, password: string): Promise<
   await signIn('/api/auth/login', username, password);
 }
 
-/** 会话只存在于客户端,登出即丢弃令牌。 */
+/** 会话仅存于客户端,登出即丢弃令牌。 */
 export function logout(): void {
   clearToken();
 }
