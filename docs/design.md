@@ -52,6 +52,7 @@ docs/                                  # 设计说明
 - 唯一索引:`(network_id, ip)`、`(network_id, pubkey)`、`(network_id, device_id)`
 - 不使用外键:schema 不声明 REFERENCES,关联与级联由业务代码完成
 - `devices` 与 `members` 分离:一台物理设备可加入多个网络,每个网络对应一个身份
+- `devices.user_id` 记录设备归属的账号;`members.user_id` 记录成员归属的账号
 - `user_networks` 记录账号与网络的加入关系,与设备无关
 - 启动时迁移至最新版本;失败必须抛出,不以未完成的状态继续服务
 - 迁移目录随产物内嵌,编译时加入 `assets`;读取端从 `Bun.embeddedFiles` 反推前缀
@@ -84,8 +85,11 @@ GET    /api/networks/joined          → 当前账号已加入的网络
 POST   /api/networks/join            { invite }
 
 # Agent
-POST   /api/register                 { invite, username, password, pubkey, deviceName, platform, deviceId? }
-GET    /api/agent/config             → 本设备的网络列表
+POST   /api/register                 { username, password, deviceName, platform, deviceId?, invite? }
+                                     → { deviceId, token, networks }
+GET    /api/agent/networks           → 账号已加入的网络,含 attached 标记
+POST   /api/agent/attach             { networkId, pubkey } → { ip }
+GET    /api/agent/config             → 已挂载的网络与 hub 信息
 POST   /api/agent/heartbeat
 ```
 
@@ -134,7 +138,7 @@ bun run --cwd server db:migrate     # 手动应用迁移
 macOS 的三项限制:
 
 - **网卡名称不可指定**:`utunN` 由 `wireguard-go` 分配,创建后回填数据库
-- **守护进程随服务进程**:服务重启后句柄丢失,删除网络时退化为 `ifconfig <iface> down`,遗留的 `wireguard-go` 进程需手工处理
+- **接口随守护进程消失**:接口由 `wireguard-go` 持有,该进程退出则接口消失。启动时按 `networks.iface` 逐个校验,缺失则重建、回写实际名称,再补齐该网络全部启用成员;删除网络时接口缺失视为已删除。反之若 `wireguard-go` 遗留下来并持有接口,启动时视为接口仍在,残留进程需手工处理
 - **尚无转发层隔离**:macOS 侧 `pf` 规则未实现(见实施阶段 1c)
 
 ## 认证
@@ -142,10 +146,23 @@ macOS 的三项限制:
 登录返回 JWT(HS256),前端存于 localStorage 并在 `Authorization: Bearer` 中携带;服务端不保存会话,仅验签。
 
 - **签名密钥**取自 `JWT_SECRET`;未配置时使用内置默认值,服务照常启动。该默认值公开可查,可据此伪造令牌,对外部署必须覆盖
+- **注册**仅需账号与密码,邀请码为可选参数;携带邀请码时同时完成该网络的加入
 - **ctx 注入**:管理端接口通过本地 `derive` 将账号以 `authenticatedUser` 注入 ctx。不得使用 `as: 'scoped'`:其作用范围为所在实例的全部路由,将连带拦截同一实例中的公开接口
 - **两个令牌域**:Agent 接口使用设备令牌,管理端使用 JWT;两者共用 `Authorization` 头,路径不重叠
-- **注册需两类凭据**:除邀请码外还需账号与密码,成员据此归属到账号,同时写入一条 `user_networks`
-- **加入与设备分离**:网页输入邀请码加入仅写入 `user_networks`;WireGuard 成员仍由 Agent 注册产生
+
+## 加入与挂载
+
+账号与网络的加入关系分为三层,各由不同实体产生:
+
+| 层 | 表 | 产生方式 | 含义 |
+|---|---|---|---|
+| 加入 | `user_networks` | 网页输入邀请码,或 `register` 携带邀请码 | 账号已加入该网络 |
+| 挂载 | `members` | `POST /api/agent/attach` | 某台设备在该网络中持有公钥与虚拟 IP |
+| 网卡 | 本机 | Agent 据 `config` 创建 | 该设备上的实际隧道 |
+
+于是:网页加入之后,Agent 只需认证即可取得清单,逐网络生成密钥并挂载;账号退出网络后,`config` 不再返回该网络,Agent 随之下线并删除网卡。
+
+密钥按网络独立:一台设备加入 N 个网络即持有 N 对密钥,网络之间不可关联。
 
 ## 已知边界
 

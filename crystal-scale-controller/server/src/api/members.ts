@@ -5,12 +5,12 @@ import { authCheck, authDerive } from '@/auth/guard';
 import type { Db } from '@/db/database';
 import { devices, members, networks } from '@/db/schema';
 import type { Runner, SpawnDaemon } from '@/wg/exec';
-import { createWg } from '@/wg/manager';
+import { createWg, type Wg } from '@/wg/manager';
 
-type Deps = { db: Db; run: Runner; daemon: SpawnDaemon; platform?: string };
+type Deps = { db: Db; run: Runner; daemon: SpawnDaemon; platform?: string; wg?: Wg };
 
-export function membersApi({ db, run, daemon, platform }: Deps) {
-  const wg = createWg(run, daemon, platform);
+export function membersApi({ db, run, daemon, platform, wg: shared }: Deps) {
+  const wg = shared ?? createWg(run, daemon, platform);
 
   return new Elysia()
     .derive(authDerive(db))

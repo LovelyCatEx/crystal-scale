@@ -6,9 +6,17 @@ import { hashToken, newToken } from '@/auth/token';
 import type { Db } from '@/db/database';
 import { accounts, type Device, devices, members, networks, userNetworks } from '@/db/schema';
 import type { Runner, SpawnDaemon } from '@/wg/exec';
-import { createWg } from '@/wg/manager';
+import { createWg, type Wg } from '@/wg/manager';
 
-type Deps = { db: Db; run: Runner; daemon: SpawnDaemon; platform?: string };
+type Deps = { db: Db; run: Runner; daemon: SpawnDaemon; platform?: string; wg?: Wg };
+
+/** 账号已加入的网络,以及本设备是否已挂载该网络。 */
+type JoinedNetwork = {
+  networkId: string;
+  name: string;
+  cidr: string;
+  attached: boolean;
+};
 
 /** 令牌仅以摘要形式落库,明文只在注册响应中出现一次。 */
 function authenticate(db: Db, request: Request): Device | null {
@@ -24,15 +32,34 @@ function authenticate(db: Db, request: Request): Device | null {
   return db.select().from(devices).where(eq(devices.tokenHash, hashToken(token))).get() ?? null;
 }
 
-export function agentApi({ db, run, daemon, platform }: Deps) {
-  const wg = createWg(run, daemon, platform);
+export function agentApi({ db, run, daemon, platform, wg: shared }: Deps) {
+  const wg = shared ?? createWg(run, daemon, platform);
 
-  /** 设备接入该网络,同时记录账号对该网络的加入关系。 */
-  function markJoined(userId: string, networkId: string, at: number): void {
-    db.insert(userNetworks)
-      .values({ userId, networkId, createdAt: at })
-      .onConflictDoNothing()
-      .run();
+  function joinedNetworks(userId: string | null, deviceId: string): JoinedNetwork[] {
+    if (userId === null) return [];
+
+    const joined = db
+      .select({ id: networks.id, name: networks.name, cidr: networks.cidr })
+      .from(userNetworks)
+      .innerJoin(networks, eq(networks.id, userNetworks.networkId))
+      .where(eq(userNetworks.userId, userId))
+      .orderBy(networks.createdAt, networks.port)
+      .all();
+    const attached = new Set(
+      db
+        .select({ networkId: members.networkId })
+        .from(members)
+        .where(eq(members.deviceId, deviceId))
+        .all()
+        .map((row) => row.networkId),
+    );
+
+    return joined.map((row) => ({
+      networkId: row.id,
+      name: row.name,
+      cidr: row.cidr,
+      attached: attached.has(row.id),
+    }));
   }
 
   return new Elysia()
@@ -45,7 +72,6 @@ export function agentApi({ db, run, daemon, platform }: Deps) {
           .where(eq(accounts.username, body.username))
           .get();
 
-        // 注册须同时提供邀请码与账号密码:成员据此归属到该账号。
         if (
           account === undefined ||
           !(await Bun.password.verify(body.password, account.passwordHash))
@@ -55,16 +81,24 @@ export function agentApi({ db, run, daemon, platform }: Deps) {
           return { message: 'invalid credentials' };
         }
 
-        const network = db
-          .select()
-          .from(networks)
-          .where(eq(networks.invite, body.invite))
-          .get();
+        // 携带邀请码时,等同网页上的“加入该网络”。
+        if (body.invite !== undefined) {
+          const target = db
+            .select({ id: networks.id })
+            .from(networks)
+            .where(eq(networks.invite, body.invite))
+            .get();
 
-        if (network === undefined) {
-          set.status = 404;
+          if (target === undefined) {
+            set.status = 404;
 
-          return { message: 'invite not found' };
+            return { message: 'invite not found' };
+          }
+
+          db.insert(userNetworks)
+            .values({ userId: account.id, networkId: target.id, createdAt: Date.now() })
+            .onConflictDoNothing()
+            .run();
         }
 
         const token = newToken();
@@ -79,6 +113,7 @@ export function agentApi({ db, run, daemon, platform }: Deps) {
           db.insert(devices)
             .values({
               id: deviceId,
+              userId: account.id,
               name: body.deviceName,
               platform: body.platform,
               tokenHash: hashToken(token),
@@ -89,6 +124,7 @@ export function agentApi({ db, run, daemon, platform }: Deps) {
         } else {
           db.update(devices)
             .set({
+              userId: account.id,
               name: body.deviceName,
               platform: body.platform,
               tokenHash: hashToken(token),
@@ -98,26 +134,94 @@ export function agentApi({ db, run, daemon, platform }: Deps) {
             .run();
         }
 
+        return { deviceId, token, networks: joinedNetworks(account.id, deviceId) };
+      },
+      {
+        body: t.Object({
+          username: t.String({ minLength: 1 }),
+          password: t.String({ minLength: 1 }),
+          deviceName: t.String({ minLength: 1 }),
+          platform: t.String({ minLength: 1 }),
+          deviceId: t.Optional(t.String({ minLength: 1 })),
+          invite: t.Optional(t.String({ minLength: 1 })),
+        }),
+      },
+    )
+    .get('/api/agent/networks', ({ request, set }) => {
+      const device = authenticate(db, request);
+
+      if (device === null) {
+        set.status = 401;
+
+        return { message: 'unauthorized' };
+      }
+
+      return { deviceId: device.id, networks: joinedNetworks(device.userId, device.id) };
+    })
+    .post(
+      '/api/agent/attach',
+      async ({ body, request, set }) => {
+        const device = authenticate(db, request);
+
+        if (device === null) {
+          set.status = 401;
+
+          return { message: 'unauthorized' };
+        }
+
+        if (device.userId === null) {
+          set.status = 403;
+
+          return { message: 'device is not bound to an account' };
+        }
+
+        const network = db
+          .select()
+          .from(networks)
+          .where(eq(networks.id, body.networkId))
+          .get();
+
+        if (network === undefined) {
+          set.status = 404;
+
+          return { message: 'network not found' };
+        }
+
+        const joined = db
+          .select({ userId: userNetworks.userId })
+          .from(userNetworks)
+          .where(
+            and(
+              eq(userNetworks.userId, device.userId),
+              eq(userNetworks.networkId, network.id),
+            ),
+          )
+          .get();
+
+        if (joined === undefined) {
+          set.status = 404;
+
+          return { message: 'network not joined' };
+        }
+
         const existing = db
           .select()
           .from(members)
-          .where(and(eq(members.networkId, network.id), eq(members.deviceId, deviceId)))
+          .where(and(eq(members.networkId, network.id), eq(members.deviceId, device.id)))
           .get();
 
-        // 重新注册:同一设备更换密钥时先移除旧 peer,再以原虚拟 IP 注册新 peer。
+        // 已挂载:仅在公钥变更时替换 peer,地址保持不变。
         if (existing !== undefined) {
           if (existing.pubkey !== body.pubkey) {
             await wg.removePeer(network.iface, existing.pubkey);
             await wg.addPeer(network.iface, body.pubkey, existing.ip);
             db.update(members)
-              .set({ pubkey: body.pubkey, userId: account.id })
+              .set({ pubkey: body.pubkey, userId: device.userId })
               .where(eq(members.id, existing.id))
               .run();
           }
 
-          markJoined(account.id, network.id, now);
-
-          return { deviceId, token, networkId: network.id, ip: existing.ip };
+          return { ip: existing.ip };
         }
 
         const used = db
@@ -135,13 +239,13 @@ export function agentApi({ db, run, daemon, platform }: Deps) {
             .values({
               id: newId(),
               networkId: network.id,
-              deviceId,
-              userId: account.id,
+              deviceId: device.id,
+              userId: device.userId,
               pubkey: body.pubkey,
               ip,
-              label: body.deviceName,
+              label: device.name,
               enabled: true,
-              createdAt: now,
+              createdAt: Date.now(),
             })
             .run();
         } catch (error) {
@@ -150,21 +254,12 @@ export function agentApi({ db, run, daemon, platform }: Deps) {
           throw error;
         }
 
-        set.status = 201;
-
-        markJoined(account.id, network.id, now);
-
-        return { deviceId, token, networkId: network.id, ip };
+        return { ip };
       },
       {
         body: t.Object({
-          invite: t.String({ minLength: 1 }),
-          username: t.String({ minLength: 1 }),
-          password: t.String({ minLength: 1 }),
+          networkId: t.String({ minLength: 1 }),
           pubkey: t.String({ minLength: 1 }),
-          deviceName: t.String({ minLength: 1 }),
-          platform: t.String({ minLength: 1 }),
-          deviceId: t.Optional(t.String({ minLength: 1 })),
         }),
       },
     )
@@ -183,12 +278,20 @@ export function agentApi({ db, run, daemon, platform }: Deps) {
         .select({
           ip: members.ip,
           networkId: networks.id,
-          iface: networks.iface,
+          cidr: networks.cidr,
           port: networks.port,
           pubkey: networks.pubkey,
         })
         .from(members)
         .innerJoin(networks, eq(networks.id, members.networkId))
+        // 账号退出网络后,设备随之停止接入。
+        .innerJoin(
+          userNetworks,
+          and(
+            eq(userNetworks.networkId, members.networkId),
+            eq(userNetworks.userId, members.userId),
+          ),
+        )
         .where(and(eq(members.deviceId, device.id), eq(members.enabled, true)))
         .orderBy(networks.createdAt, networks.port)
         .all();
@@ -197,8 +300,8 @@ export function agentApi({ db, run, daemon, platform }: Deps) {
         deviceId: device.id,
         networks: rows.map((row) => ({
           networkId: row.networkId,
-          iface: row.iface,
           address: `${row.ip}/32`,
+          cidr: row.cidr,
           hub: { endpoint: `${host}:${row.port}`, pubkey: row.pubkey },
         })),
       };

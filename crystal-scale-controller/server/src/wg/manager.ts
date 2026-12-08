@@ -136,15 +136,21 @@ export function createWg(
     return iface;
   }
 
+  const exists = async (iface: string): Promise<boolean> =>
+    (await interfaceNames(run)).includes(iface);
+
   return {
     /** 创建网卡并返回实际名称:Linux 为 `spec.name`,macOS 为 `utunN`。 */
     async up(spec: InterfaceSpec): Promise<string> {
       return platform === 'darwin' ? upDarwin(spec) : upLinux(spec);
     },
 
+    /** 网卡不存在时视为已删除:控制平面重启后,接口可能已随进程或内核清理消失。 */
     async down(iface: string): Promise<void> {
       if (platform !== 'darwin') {
-        await run(['ip', 'link', 'del', iface]);
+        if (await exists(iface)) {
+          await run(['ip', 'link', 'del', iface]);
+        }
 
         return;
       }
@@ -159,7 +165,14 @@ export function createWg(
       }
 
       // 非本进程创建(如服务曾重启):仅关闭网卡,守护进程保留在系统中
-      await run(['ifconfig', iface, 'down']);
+      if (await exists(iface)) {
+        await run(['ifconfig', iface, 'down']);
+      }
+    },
+
+    /** 系统中已存在的 WireGuard 网卡,供启动时判定哪些网络需要重建。 */
+    async interfaces(): Promise<string[]> {
+      return interfaceNames(run);
     },
 
     /** 新增成员使用 `wg set`:接口重启将中断该网络全部成员的连接。 */
@@ -172,3 +185,5 @@ export function createWg(
     },
   };
 }
+
+export type Wg = ReturnType<typeof createWg>;

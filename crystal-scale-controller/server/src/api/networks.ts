@@ -5,9 +5,9 @@ import { authCheck, authDerive } from '@/auth/guard';
 import type { Db } from '@/db/database';
 import { members, networks, userNetworks } from '@/db/schema';
 import type { Runner, SpawnDaemon } from '@/wg/exec';
-import { createKeyPair, createWg } from '@/wg/manager';
+import { createKeyPair, createWg, type Wg } from '@/wg/manager';
 
-type Deps = { db: Db; run: Runner; daemon: SpawnDaemon; platform?: string };
+type Deps = { db: Db; run: Runner; daemon: SpawnDaemon; platform?: string; wg?: Wg };
 
 /** 对外响应不包含 hub 私钥。 */
 const publicColumns = {
@@ -21,8 +21,9 @@ const publicColumns = {
   createdAt: networks.createdAt,
 };
 
-export function networksApi({ db, run, daemon, platform }: Deps) {
-  const wg = createWg(run, daemon, platform);
+export function networksApi({ db, run, daemon, platform, wg: shared }: Deps) {
+  // 启动时可能已重建网卡:复用传入的实例,才能识别其持有的守护进程
+  const wg = shared ?? createWg(run, daemon, platform);
 
   /** 每个网络加入的账号数,与设备数分开统计。 */
   function joinedTotals(): Map<string, number> {

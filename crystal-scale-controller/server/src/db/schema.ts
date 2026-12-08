@@ -15,6 +15,8 @@ export const networks = sqliteTable('networks', {
 
 export const devices = sqliteTable('devices', {
   id: text('id').primaryKey(),
+  /** 设备归属的账号:注册时写入 */
+  userId: text('user_id'),
   name: text('name').notNull(),
   platform: text('platform').notNull(),
   /** 访问令牌仅存摘要,明文只在注册响应中出现一次 */

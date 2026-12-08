@@ -17,12 +17,23 @@ const noDaemon: SpawnDaemon = () => ({ stop: () => {} });
  */
 function fakeRunner() {
   const calls: string[][] = [];
+  /** `ip link add` / `del` 的效果,供 `wg show interfaces` 回答当前的接口列表 */
+  const interfaces: string[] = [];
 
   const run: Runner = async (command, stdin) => {
     calls.push(stdin === undefined ? command : [...command, `stdin:${stdin.trim()}`]);
 
     if (command[1] === 'genkey') return 'PRIVATE-KEY\n';
     if (command[1] === 'pubkey') return 'PUBLIC-KEY\n';
+    if (command[1] === 'show' && command[2] === 'interfaces') return interfaces.join(' ');
+
+    if (command[0] === 'ip' && command[1] === 'link' && command[2] === 'add') {
+      interfaces.push(command[3] ?? '');
+    }
+
+    if (command[0] === 'ip' && command[1] === 'link' && command[2] === 'del') {
+      interfaces.splice(interfaces.indexOf(command[3] ?? ''), 1);
+    }
 
     return '';
   };

@@ -1,3 +1,4 @@
+import { and, eq } from 'drizzle-orm';
 import { describe, expect, test } from 'bun:test';
 import { Elysia } from 'elysia';
 
@@ -5,8 +6,9 @@ import { agentApi } from '@/api/agent';
 import { membersApi } from '@/api/members';
 import { networksApi } from '@/api/networks';
 import { usersApi } from '@/api/users';
-import { createDatabase } from '@/db/database';
 import { signToken } from '@/auth/jwt';
+import { createDatabase } from '@/db/database';
+import { userNetworks } from '@/db/schema';
 import { type SeededAdmin, seedAdmin } from '@/testing/account';
 import type { Runner, SpawnDaemon } from '@/wg/exec';
 
@@ -17,6 +19,8 @@ type Call = {
   bearer?: string;
   authorization?: string;
 };
+
+type Registered = { deviceId: string; token: string; networks: { networkId: string; attached: boolean }[] };
 
 const noDaemon: SpawnDaemon = () => ({ stop: () => {} });
 
@@ -50,9 +54,7 @@ async function setup() {
       new Request(url, {
         method,
         headers: {
-          ...(options.authorization === undefined
-            ? {}
-            : { authorization: options.authorization }),
+          ...(options.authorization === undefined ? {} : { authorization: options.authorization }),
           ...(options.bearer === undefined ? {} : { authorization: `Bearer ${options.bearer}` }),
           ...(options.body === undefined ? {} : { 'content-type': 'application/json' }),
         },
@@ -65,186 +67,186 @@ async function setup() {
       authorization: admin.authorization,
       body: { name: '好友专用' },
     })
-  ).json()) as { id: string; invite: string; iface: string; port: number };
+  ).json()) as { id: string; invite: string; iface: string; port: number; cidr: string };
 
-  const register = async (
-    pubkey: string,
-    options: { deviceId?: string; invite?: string; credentials?: SeededAdmin } = {},
-  ) => {
-    const credentials = options.credentials ?? admin;
+  await call('POST', 'http://localhost/api/networks/join', {
+    authorization: admin.authorization,
+    body: { invite: network.invite },
+  });
+
+  const register = async (credentials: SeededAdmin = admin, invite?: string) => {
     const response = await call('POST', 'http://localhost/api/register', {
       body: {
-        invite: options.invite ?? network.invite,
         username: credentials.username,
         password: credentials.password,
-        pubkey,
         deviceName: '笔记本',
         platform: 'linux',
-        ...(options.deviceId === undefined ? {} : { deviceId: options.deviceId }),
+        ...(invite === undefined ? {} : { invite }),
       },
     });
 
-    return { response, body: (await response.json()) as Record<string, unknown> };
+    return { response, body: (await response.json()) as Registered };
   };
 
-  return { admin, call, calls, network, register };
+  const attach = async (token: string, networkId: string, pubkey: string) => {
+    const response = await call('POST', 'http://localhost/api/agent/attach', {
+      bearer: token,
+      body: { networkId, pubkey },
+    });
+
+    return { response, body: (await response.json()) as { ip: string } };
+  };
+
+  const configure = async (token: string) =>
+    (await (
+      await call('GET', 'http://localhost/api/agent/config', { bearer: token })
+    ).json()) as { networks: { networkId: string; address: string; cidr: string; hub: { endpoint: string } }[] };
+
+  return { admin, app, call, calls, configure, db, network, attach, register };
 }
 
 describe('agent api', () => {
-  test('邀请码与账号密码注册:分配地址、新增 peer、返回令牌', async () => {
-    const { calls, network, register } = await setup();
-    const { response, body } = await register('CLIENT-PUBLIC');
+  test('注册仅需账号密码:返回设备令牌与已加入网络,尚未挂载', async () => {
+    const { network, register } = await setup();
+    const { response, body } = await register();
 
-    expect(response.status).toBe(201);
-    expect(body.ip).toBe('100.64.1.2');
-    expect(body.networkId).toBe(network.id);
+    expect(response.status).toBe(200);
     expect(typeof body.token).toBe('string');
+    expect(body.networks).toHaveLength(1);
+    expect(body.networks[0]?.networkId).toBe(network.id);
+    expect(body.networks[0]?.attached).toBe(false);
+  });
+
+  test('口令错误返回 401', async () => {
+    const { register } = await setup();
+    const { response } = await register({
+      authorization: '',
+      username: 'admin',
+      password: 'wrong-pass',
+    });
+
+    expect(response.status).toBe(401);
+  });
+
+  test('携带邀请码注册:同时完成加入', async () => {
+    const { admin, call, network, register } = await setup();
+    const fresh = (await (
+      await call('POST', 'http://localhost/api/users', {
+        authorization: admin.authorization,
+        body: { username: 'friend', password: 'friend-pass' },
+      })
+    ).json()) as { id: string };
+
+    const { body } = await register(
+      { authorization: '', username: 'friend', password: 'friend-pass' },
+      network.invite,
+    );
+
+    expect(body.networks.map((entry) => entry.networkId)).toEqual([network.id]);
+    expect(fresh.id).toBeDefined();
+  });
+
+  test('挂载:分配地址并写入 hub peer;重复挂载沿用地址,换公钥替换 peer', async () => {
+    const { attach, calls, network, register } = await setup();
+    const { body: device } = await register();
+
+    const first = await attach(device.token, network.id, 'KEY-ONE');
+
+    expect(first.response.status).toBe(200);
+    expect(first.body.ip).toBe('100.64.1.2');
     expect(calls).toContainEqual([
       'wg',
       'set',
       network.iface,
       'peer',
-      'CLIENT-PUBLIC',
+      'KEY-ONE',
       'allowed-ips',
       '100.64.1.2/32',
     ]);
+
+    const again = await attach(device.token, network.id, 'KEY-ONE');
+
+    expect(again.body.ip).toBe(first.body.ip);
+
+    const replaced = await attach(device.token, network.id, 'KEY-TWO');
+
+    expect(replaced.body.ip).toBe(first.body.ip);
+    expect(calls).toContainEqual(['wg', 'set', network.iface, 'peer', 'KEY-ONE', 'remove']);
   });
 
-  test('口令错误返回 401,邀请码不存在返回 404', async () => {
-    const { register } = await setup();
+  test('挂载未加入的网络返回 404', async () => {
+    const { attach, db, network, register } = await setup();
+    const { body: device } = await register();
 
-    const wrongPassword = await register('CLIENT-PUBLIC', {
-      credentials: { authorization: '', username: 'admin', password: 'wrong-pass' },
-    });
+    db.delete(userNetworks)
+      .where(and(eq(userNetworks.networkId, network.id)))
+      .run();
 
-    expect(wrongPassword.response.status).toBe(401);
+    const { response } = await attach(device.token, network.id, 'KEY-ONE');
 
-    const badInvite = await register('CLIENT-PUBLIC', { invite: 'NOPE-NOPE' });
-
-    expect(badInvite.response.status).toBe(404);
+    expect(response.status).toBe(404);
   });
 
-  test('同一设备重复注册沿用地址;更换密钥时先移除旧 peer', async () => {
-    const { register } = await setup();
-    const first = await register('OLD-PUBLIC');
-    const second = await register('NEW-PUBLIC', { deviceId: first.body.deviceId as string });
+  test('下发配置只包含已挂载的网络,端点为请求主机名加网络端口', async () => {
+    const { attach, configure, network, register } = await setup();
+    const { body: device } = await register();
 
-    expect(second.body.deviceId).toBe(first.body.deviceId);
-    expect(second.body.ip).toBe(first.body.ip);
+    expect((await configure(device.token)).networks).toHaveLength(0);
+
+    await attach(device.token, network.id, 'KEY-ONE');
+
+    const config = await configure(device.token);
+
+    expect(config.networks).toHaveLength(1);
+    expect(config.networks[0]?.address).toBe('100.64.1.2/32');
+    expect(config.networks[0]?.cidr).toBe('100.64.1.0/24');
+    expect(config.networks[0]?.hub.endpoint).toBe(`localhost:${network.port}`);
   });
 
-  test('输邀请码加入:幂等,且只影响自己', async () => {
-    const { admin, call, network } = await setup();
+  test('账号退出网络后,配置不再包含该网络', async () => {
+    const { attach, configure, db, network, register } = await setup();
+    const { body: device } = await register();
 
-    const joined = await call('POST', 'http://localhost/api/networks/join', {
-      authorization: admin.authorization,
-      body: { invite: network.invite },
-    });
+    await attach(device.token, network.id, 'KEY-ONE');
 
-    expect(joined.status).toBe(201);
+    expect((await configure(device.token)).networks).toHaveLength(1);
 
-    const again = await call('POST', 'http://localhost/api/networks/join', {
-      authorization: admin.authorization,
-      body: { invite: network.invite },
-    });
+    db.delete(userNetworks).where(eq(userNetworks.networkId, network.id)).run();
 
-    expect(again.status).toBe(200);
-
-    const mine = (await (
-      await call('GET', 'http://localhost/api/networks/joined', {
-        authorization: admin.authorization,
-      })
-    ).json()) as { id: string }[];
-
-    expect(mine.map((row) => row.id)).toEqual([network.id]);
-
-    // 其他账号不可见该加入关系
-    const other = (await (
-      await call('POST', 'http://localhost/api/users', {
-        authorization: admin.authorization,
-        body: { username: 'other', password: 'other-pass' },
-      })
-    ).json()) as { id: string };
-    const otherAuthorization = `Bearer ${await signToken({ accountId: other.id, username: 'other' })}`;
-    const theirs = (await (
-      await call('GET', 'http://localhost/api/networks/joined', {
-        authorization: otherAuthorization,
-      })
-    ).json()) as unknown[];
-
-    expect(theirs).toHaveLength(0);
-
-    const bad = await call('POST', 'http://localhost/api/networks/join', {
-      authorization: admin.authorization,
-      body: { invite: 'NOPE-NOPE' },
-    });
-
-    expect(bad.status).toBe(404);
+    expect((await configure(device.token)).networks).toHaveLength(0);
   });
 
-  test('成员归属注册时使用的账号', async () => {
-    const { admin, call, network, register } = await setup();
-    const friend = await call('POST', 'http://localhost/api/users', {
-      authorization: admin.authorization,
-      body: { username: 'friend', password: 'friend-pass' },
-    });
+  test('无令牌访问设备接口均返回 401', async () => {
+    const { call, network } = await setup();
 
-    expect(friend.status).toBe(201);
-
-    await register('CLIENT-PUBLIC', {
-      credentials: { authorization: '', username: 'friend', password: 'friend-pass' },
-    });
-
-    const list = (await (
-      await call('GET', 'http://localhost/api/users', { authorization: admin.authorization })
-    ).json()) as { username: string; networks: { id: string }[] }[];
-    const owner = list.find((row) => row.username === 'friend');
-
-    expect(owner?.networks.map((entry) => entry.id)).toEqual([network.id]);
-  });
-
-  test('下发配置:只含本设备的网络,端点为请求主机名加网络端口', async () => {
-    const { call, network, register } = await setup();
-    const { body: registered } = await register('CLIENT-PUBLIC');
-
-    const response = await call('GET', 'http://control.example/api/agent/config', {
-      bearer: registered.token as string,
-    });
-    const body = (await response.json()) as {
-      deviceId: string;
-      networks: { iface: string; address: string; hub: { endpoint: string; pubkey: string } }[];
-    };
-
-    expect(response.status).toBe(200);
-    expect(body.networks).toHaveLength(1);
-    expect(body.networks[0]?.iface).toBe(network.iface);
-    expect(body.networks[0]?.address).toBe('100.64.1.2/32');
-    expect(body.networks[0]?.hub.endpoint).toBe(`control.example:${network.port}`);
-    expect(body.networks[0]?.hub.pubkey).toBe('HUB-PUBLIC');
-  });
-
-  test('无令牌访问配置与心跳均返回 401', async () => {
-    const { call } = await setup();
-
+    expect((await call('GET', 'http://localhost/api/agent/networks')).status).toBe(401);
     expect((await call('GET', 'http://localhost/api/agent/config')).status).toBe(401);
     expect((await call('POST', 'http://localhost/api/agent/heartbeat')).status).toBe(401);
+    expect(
+      (
+        await call('POST', 'http://localhost/api/agent/attach', {
+          body: { networkId: network.id, pubkey: 'KEY' },
+        })
+      ).status,
+    ).toBe(401);
   });
 
   test('心跳记录最后在线时间', async () => {
     const { call, register } = await setup();
-    const { body: registered } = await register('CLIENT-PUBLIC');
+    const { body: device } = await register();
 
     const response = await call('POST', 'http://localhost/api/agent/heartbeat', {
-      bearer: registered.token as string,
+      bearer: device.token,
     });
 
     expect(response.status).toBe(204);
   });
 
   test('列表带出设备数与加入账号数', async () => {
-    const { admin, call, network, register } = await setup();
+    const { admin, attach, call, network, register } = await setup();
+    const { body: device } = await register();
 
-    await register('CLIENT-PUBLIC');
+    await attach(device.token, network.id, 'KEY-ONE');
 
     const list = (await (
       await call('GET', 'http://localhost/api/networks', { authorization: admin.authorization })
@@ -255,28 +257,11 @@ describe('agent api', () => {
     expect(list[0]?.userCount).toBe(1);
   });
 
-  test('删网络时连带清掉其成员(无外键,由业务代码完成)', async () => {
-    const { admin, call, network, register } = await setup();
-    const { body: registered } = await register('CLIENT-PUBLIC');
+  test('移除成员后配置为空', async () => {
+    const { admin, attach, call, calls, configure, network, register } = await setup();
+    const { body: device } = await register();
 
-    const removed = await call('DELETE', `http://localhost/api/networks/${network.id}`, {
-      authorization: admin.authorization,
-    });
-
-    expect(removed.status).toBe(204);
-
-    const config = (await (
-      await call('GET', 'http://localhost/api/agent/config', {
-        bearer: registered.token as string,
-      })
-    ).json()) as { networks: unknown[] };
-
-    expect(config.networks).toHaveLength(0);
-  });
-
-  test('移除成员:移除 peer 后配置不再包含该网络', async () => {
-    const { admin, call, calls, network, register } = await setup();
-    const { body: registered } = await register('CLIENT-PUBLIC');
+    await attach(device.token, network.id, 'KEY-ONE');
 
     const list = (await (
       await call('GET', `http://localhost/api/networks/${network.id}/members`, {
@@ -289,14 +274,51 @@ describe('agent api', () => {
     });
 
     expect(removed.status).toBe(204);
-    expect(calls).toContainEqual(['wg', 'set', network.iface, 'peer', 'CLIENT-PUBLIC', 'remove']);
+    expect(calls).toContainEqual(['wg', 'set', network.iface, 'peer', 'KEY-ONE', 'remove']);
+    expect((await configure(device.token)).networks).toHaveLength(0);
+  });
 
-    const config = (await (
-      await call('GET', 'http://localhost/api/agent/config', {
-        bearer: registered.token as string,
+  test('删除网络后配置为空', async () => {
+    const { admin, attach, call, configure, network, register } = await setup();
+    const { body: device } = await register();
+
+    await attach(device.token, network.id, 'KEY-ONE');
+
+    const removed = await call('DELETE', `http://localhost/api/networks/${network.id}`, {
+      authorization: admin.authorization,
+    });
+
+    expect(removed.status).toBe(204);
+    expect((await configure(device.token)).networks).toHaveLength(0);
+  });
+
+  test('成员归属注册时的账号', async () => {
+    const { admin, attach, call, network, register } = await setup();
+    const friend = (await (
+      await call('POST', 'http://localhost/api/users', {
+        authorization: admin.authorization,
+        body: { username: 'friend', password: 'friend-pass' },
       })
-    ).json()) as { networks: unknown[] };
+    ).json()) as { id: string };
 
-    expect(config.networks).toHaveLength(0);
+    await call('POST', 'http://localhost/api/networks/join', {
+      authorization: `Bearer ${await signToken({ accountId: friend.id, username: 'friend' })}`,
+      body: { invite: network.invite },
+    });
+
+    const { body: device } = await register({
+      authorization: '',
+      username: 'friend',
+      password: 'friend-pass',
+    });
+
+    await attach(device.token, network.id, 'KEY-ONE');
+
+    const list = (await (
+      await call('GET', 'http://localhost/api/users', { authorization: admin.authorization })
+    ).json()) as { username: string; networks: { id: string }[] }[];
+    const owner = list.find((row) => row.username === 'friend');
+
+    expect(owner?.networks.map((entry) => entry.id)).toEqual([network.id]);
   });
 });
