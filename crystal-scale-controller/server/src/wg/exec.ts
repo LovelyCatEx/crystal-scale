@@ -29,7 +29,7 @@ export const systemRunner: Runner = async (command, stdin) => {
   const code = await proc.exited;
 
   if (code !== 0) {
-    throw new Error(`${command.join(' ')} 退出码 ${code}: ${err.trim()}`);
+    throw new Error(`${command.join(' ')} exited with code ${code}: ${err.trim()}`);
   }
 
   return out;

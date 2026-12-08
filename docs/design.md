@@ -17,6 +17,8 @@
 
 安全组需放行 `UDP 51820-51899`:一条规则支持 80 个网络。该范围宽度即网络数量上限。
 
+隧道端点由 agent 注册时使用的主机名加该网络的端口组成,控制平面不单独下发。因此隧道端口必须与控制平面位于同一主机、且对外端口与分配端口一致;经反向代理或端口映射改变端口时,推导结果与实际不符。
+
 ## 目录布局
 
 ```
@@ -139,7 +141,28 @@ macOS 的三项限制:
 
 - **网卡名称不可指定**:`utunN` 由 `wireguard-go` 分配,创建后回填数据库
 - **接口随守护进程消失**:接口由 `wireguard-go` 持有,该进程退出则接口消失。启动时按 `networks.iface` 逐个校验,缺失则重建、回写实际名称,再补齐该网络全部启用成员;删除网络时接口缺失视为已删除。反之若 `wireguard-go` 遗留下来并持有接口,启动时视为接口仍在,残留进程需手工处理
-- **尚无转发层隔离**:macOS 侧 `pf` 规则未实现(见实施阶段 1c)
+- **转发依赖系统配置**:pf 规则需在 `/etc/pf.conf` 中引用并启用 pf,见「转发与隔离」
+
+## 转发与隔离
+
+hub 在成员之间转发流量,并仅放行同一网络内的转发。
+
+| 环节 | Linux | macOS |
+|---|---|---|
+| 内核转发 | `sysctl -w net.ipv4.ip_forward=1` | `sysctl -w net.inet.ip.forwarding=1` |
+| 隔离规则 | 自定义链 `CRYSTAL-SCALE`,挂于 FORWARD 首位 | pf anchor `crystal-scale` |
+| 放行 | `-i <iface> -d <cidr> -j ACCEPT` | `pass in/out on <iface> from/to <cidr>` |
+| 拒绝 | `-i <iface> -j DROP` | `block drop in/out on <iface> all` |
+| 网段路由 | `ip addr add` 自动生成 | `route add -net <cidr> -interface <iface>` |
+
+规则按当前网络全量重建,在启动时、创建网络后与删除网络后各同步一次。
+
+启用内核转发后本机即成为路由器。本产品的规则只约束自身网卡,其他接口之间是否转发仍由宿主机既有策略决定,部署时应先确认宿主机的转发策略。
+
+macOS 侧两项系统副作用,均需以 root 运行控制平面:
+
+- 在 `/etc/pf.conf` 的 anchor 段插入 `crystal-scale` 引用,置于 `com.apple` 之前,以免被系统规则先行放行
+- 启用 pf(`pfctl -E`);已由其他软件启用时不重复调用,该命令带引用计数
 
 ## 认证
 

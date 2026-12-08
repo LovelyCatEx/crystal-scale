@@ -4,10 +4,18 @@ import { hubAddress, inviteCode, newId, nextCidr, nextPort } from '@/alloc/alloc
 import { authCheck, authDerive } from '@/auth/guard';
 import type { Db } from '@/db/database';
 import { members, networks, userNetworks } from '@/db/schema';
+import { syncFromDb, type Forwarding } from '@/net/forwarding';
 import type { Runner, SpawnDaemon } from '@/wg/exec';
 import { createKeyPair, createWg, type Wg } from '@/wg/manager';
 
-type Deps = { db: Db; run: Runner; daemon: SpawnDaemon; platform?: string; wg?: Wg };
+type Deps = {
+  db: Db;
+  run: Runner;
+  daemon: SpawnDaemon;
+  platform?: string;
+  wg?: Wg;
+  forwarding?: Forwarding;
+};
 
 /** 对外响应不包含 hub 私钥。 */
 const publicColumns = {
@@ -21,9 +29,23 @@ const publicColumns = {
   createdAt: networks.createdAt,
 };
 
-export function networksApi({ db, run, daemon, platform, wg: shared }: Deps) {
+export function networksApi({ db, run, daemon, platform, wg: shared, forwarding }: Deps) {
   // 启动时可能已重建网卡:复用传入的实例,才能识别其持有的守护进程
   const wg = shared ?? createWg(run, daemon, platform);
+
+  /**
+   * 网络增删后重建转发规则。规则与网络记录不一致时成员互访失效,
+   * 但不回滚已完成的变更:重启控制平面会重新同步。
+   */
+  async function syncForwarding(): Promise<void> {
+    if (forwarding === undefined) return;
+
+    try {
+      await syncFromDb(db, forwarding);
+    } catch (error) {
+      console.error('failed to sync forwarding rules:', error);
+    }
+  }
 
   /** 每个网络加入的账号数,与设备数分开统计。 */
   function joinedTotals(): Map<string, number> {
@@ -152,7 +174,7 @@ export function networksApi({ db, run, daemon, platform, wg: shared }: Deps) {
         const { privateKey, pubkey } = await createKeyPair(run);
 
         // Linux 采用预期名称;macOS 由 wireguard-go 分配,实际名称取自返回值
-        const iface = await wg.up({ name: `wg-${id}`, address, port, privateKey });
+        const iface = await wg.up({ name: `wg-${id}`, address, cidr, port, privateKey });
 
         try {
           db.insert(networks)
@@ -175,6 +197,8 @@ export function networksApi({ db, run, daemon, platform, wg: shared }: Deps) {
         }
 
         set.status = 201;
+
+        await syncForwarding();
 
         return {
           ...db.select(publicColumns).from(networks).where(eq(networks.id, id)).get(),
@@ -220,6 +244,8 @@ export function networksApi({ db, run, daemon, platform, wg: shared }: Deps) {
       // 不使用外键:先删除引用该网络的成员行,再删除网络记录
       db.delete(members).where(eq(members.networkId, params.id)).run();
       db.delete(networks).where(eq(networks.id, params.id)).run();
+
+      await syncForwarding();
 
       return new Response(null, { status: 204 });
     });

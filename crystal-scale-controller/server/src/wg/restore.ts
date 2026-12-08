@@ -24,6 +24,7 @@ export async function restoreInterfaces(db: Db, wg: Wg): Promise<string[]> {
     const iface = await wg.up({
       name: `wg-${network.id}`,
       address: hubAddress(network.cidr),
+      cidr: network.cidr,
       port: network.port,
       privateKey: network.privateKey,
     });

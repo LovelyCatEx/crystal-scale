@@ -20,7 +20,7 @@ export function nextPort(used: number[]): number {
     if (!used.includes(port)) return port;
   }
 
-  throw new Error('端口池已耗尽');
+  throw new Error('port pool exhausted');
 }
 
 export function nextCidr(used: string[]): string {
@@ -30,7 +30,7 @@ export function nextCidr(used: string[]): string {
     if (!used.includes(cidr)) return cidr;
   }
 
-  throw new Error('网段池已耗尽');
+  throw new Error('subnet pool exhausted');
 }
 
 /** `100.64.3.0/24` → `100.64.3` */
@@ -51,7 +51,7 @@ export function nextMemberIp(cidr: string, used: string[]): string {
     if (!used.includes(ip)) return ip;
   }
 
-  throw new Error('网段内地址已耗尽');
+  throw new Error('address pool exhausted');
 }
 
 /** 网络 id 同时作为网卡名称的后缀(`wg-<id>`),8 位十六进制。 */

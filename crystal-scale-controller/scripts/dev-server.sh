@@ -3,9 +3,11 @@
 # 以 root 运行控制平面的开发服务器。
 #
 # 需要 root:创建 WireGuard 网卡(Linux 的 `ip link`、macOS 的 utun)属特权操作。
-# 需要包装:sudo 会重置 PATH 与 HOME。服务端依赖的 `wg`、`wireguard-go`、`ifconfig`,
-# 以及包脚本内部调用的 `bun`,均不在 root 的默认 PATH 中;且 `os.homedir()` 在 root 下
-# 返回 /var/root,数据库将写入错误位置。
+# 需要包装:sudo 会重置 PATH 与 HOME。服务端依赖的 `wg`、`wireguard-go`、`ifconfig`、
+# `sysctl`、`route`、`pfctl`,以及包脚本内部调用的 `bun`,均不在 root 的默认 PATH 中;
+# 且 `os.homedir()` 在 root 下返回 /var/root,数据库将写入错误位置。
+#
+# `sysctl` 位于 /usr/sbin,`route`、`pfctl`、`ifconfig` 位于 /sbin,两者都不能省略。
 #
 # 用法:
 #   sudo ./crystal-scale-controller/scripts/dev-server.sh
@@ -41,7 +43,7 @@ if [ -z "$BUN" ]; then
   exit 1
 fi
 
-export PATH="$USER_HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/sbin"
+export PATH="$USER_HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 export CRYSTAL_SCALE_HOME="${CRYSTAL_SCALE_HOME:-$USER_HOME/.crystalscale}"
 
 echo "crystal-scale dev server"

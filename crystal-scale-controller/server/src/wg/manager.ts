@@ -10,6 +10,8 @@ export type InterfaceSpec = {
   name: string;
   /** hub 在该网络中的地址,不含掩码 */
   address: string;
+  /** 网络网段:Linux 由 `ip addr add` 自动生成网段路由;macOS 需显式安装 */
+  cidr: string;
   port: number;
   privateKey: string;
 };
@@ -64,7 +66,7 @@ async function waitForNewInterface(run: Runner, before: string[]): Promise<strin
     await Bun.sleep(INTERFACE_POLL_MS);
   }
 
-  throw new Error('wireguard-go 未在限定时间内创建接口');
+  throw new Error('wireguard-go did not create an interface in time');
 }
 
 export function createWg(
@@ -126,6 +128,9 @@ export function createWg(
         NETMASK,
       ]);
       await run(['ifconfig', iface, 'up']);
+
+      // utun 是点对点设备,掩码不生成网段路由;不加则 hub 无法转发到成员地址
+      await run(['route', '-n', 'add', '-net', spec.cidr, '-interface', iface]);
     } catch (error) {
       daemon.stop();
       daemons.delete(iface);
