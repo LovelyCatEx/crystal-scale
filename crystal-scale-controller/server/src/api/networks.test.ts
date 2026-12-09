@@ -80,7 +80,7 @@ describe('networks api', () => {
 
     expect(response.status).toBe(201);
     expect(body.cidr).toBe('100.64.1.0/24');
-    expect(body.port).toBe(51820);
+    expect(body.port).toBe(52120);
     expect(iface).toBe(`wg-${body.id as string}`);
     expect(body.pubkey).toBe('PUBLIC-KEY');
     expect(body.private_key).toBeUndefined();
@@ -101,7 +101,7 @@ describe('networks api', () => {
     ).json()) as Record<string, unknown>;
 
     expect(second.cidr).toBe('100.64.2.0/24');
-    expect(second.port).toBe(51821);
+    expect(second.port).toBe(52121);
   });
 
   test('列表按创建顺序返回,且不含私钥', async () => {

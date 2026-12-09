@@ -5,9 +5,9 @@ const CIDR_BASE = '100.64';
 const CIDR_FIRST = 1;
 const CIDR_LAST = 254;
 
-/** 端口从 51820 起顺序分配;范围宽度即网络数量上限。 */
-const PORT_FIRST = 51820;
-const PORT_LAST = 51899;
+/** 端口从 52120 起顺序分配;范围宽度即网络数量上限。 */
+const PORT_FIRST = 52120;
+const PORT_LAST = 52200;
 
 /** 成员地址自 `.2` 起;`.1` 保留给 hub;`.0` 与 `.255` 不可分配。 */
 const HOST_FIRST = 2;

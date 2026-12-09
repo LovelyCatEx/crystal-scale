@@ -10,10 +10,10 @@ import {
 } from '@/alloc/allocator';
 
 describe('allocator', () => {
-  test('端口从 51820 起,跳过已用', () => {
-    expect(nextPort([])).toBe(51820);
-    expect(nextPort([51820, 51821])).toBe(51822);
-    expect(nextPort([51822])).toBe(51820);
+  test('端口从 52120 起,跳过已用', () => {
+    expect(nextPort([])).toBe(52120);
+    expect(nextPort([52120, 52121])).toBe(52122);
+    expect(nextPort([52122])).toBe(52120);
   });
 
   test('网段从 100.64.1.0/24 起,100.64.0.0/24 不分配', () => {
